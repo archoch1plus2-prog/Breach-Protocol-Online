@@ -516,6 +516,12 @@ kbd { font: 400 12px var(--f-mono); color: var(--accent); background: var(--pane
 #lob-qr img, #lob-qr canvas { display: block; }
 #lob-reader { width: 100%; min-height: 200px; background: #000; }
 #lob-kindtxt { text-align: center; color: var(--muted); font-size: 14px; }
+#lob-vote { display: grid; gap: 6px; }
+#lob-vote h4 { margin: 0; font: 700 12px var(--f-mono); letter-spacing: .14em; color: var(--muted); }
+#lob-vote button { text-align: left; display: grid; gap: 2px; padding: 8px 12px; background: var(--panel-2); border: 1px solid transparent; color: inherit; cursor: pointer; }
+#lob-vote button.on { border-color: var(--accent); }
+#lob-vote button b { font: 600 17px var(--f-display); letter-spacing: .08em; display: flex; justify-content: space-between; }
+#lob-vote button span { font: 400 12px var(--f-mono); color: var(--muted); }
 #lob-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 #lob-list li { background: var(--panel-2); padding: 8px 12px; font: 600 18px var(--f-display); letter-spacing: .08em; display: flex; gap: 10px; align-items: center; }
 #lob-list li i { font: 400 11px var(--f-mono); color: var(--accent); font-style: normal; letter-spacing: .12em; }
@@ -619,12 +625,13 @@ kbd { font: 400 12px var(--f-mono); color: var(--accent); background: var(--pane
   <label>Callsign<input id="lob-name" maxlength="14" autocomplete="off" spellcheck="false"></label>
   <div id="lob-start">
     <div class="lobrow"><select id="lob-kind"><option value="pd" selected>3v3 Plant / Defuse (4 rounds + overtime)</option><option value="duel">Duel 1v1 (5 rounds)</option><option value="dm">Deathmatch, up to 6 (first to 15)</option></select><button class="btn" id="lob-host">Create room</button></div>
-    <div id="lob-mapbox"><label>Map<select id="lob-map"><option value="built">Built-in 3v3 map (3 levels, 2 sites)</option></select></label><textarea id="lob-maptxt" rows="6" hidden spellcheck="false" placeholder="BPMAP 2&#10;name: ..."></textarea></div>
+    <div id="lob-mapbox"><label>Map<select id="lob-map"><option value="built">Map vote: 3 maps, everyone picks in the room</option></select></label><textarea id="lob-maptxt" rows="6" hidden spellcheck="false"></textarea></div>
     <div class="lobrow"><input id="lob-code" maxlength="4" placeholder="ROOM CODE" autocomplete="off" spellcheck="false"><button class="btn" id="lob-join">Join room</button><button class="btn ghost" id="lob-scan">Scan QR</button></div>
     <div id="lob-reader" hidden></div>
   </div>
   <div id="lob-room" hidden>
     <div class="lobcode">ROOM CODE<b id="lob-roomcode">----</b></div><div id="lob-qr"></div><div id="lob-kindtxt"></div>
+    <div id="lob-vote" hidden></div>
     <ul id="lob-list"></ul>
     <div class="lobrow"><button class="btn" id="lob-go">Start match</button></div>
   </div>
@@ -852,7 +859,7 @@ kbd { font: 400 12px var(--f-mono); color: var(--accent); background: var(--pane
    BREACH PROTOCOL - core: constants, map, grid collision, raycast, pathfinding
    ============================================================ */
 let WALL_H = 3.2;   // storey height; custom maps set it through bpApplyHeights
-const CELL = 2, CRATE_H = 1.15, GW = 36, GH = 26;
+const CELL = 2, CRATE_H = 1.15, GW = 44, GH = 32, LGW = 36, LGH = 26;   // the grid fits 42x30 maps; the AI maps keep their old 36x26 footprint
 const T = { OUT: 0, FLOOR: 1, HARD: 2, REIN: 3, SOFT: 4, BAR: 5, CRATE: 6 };
 const WALL_HP = { [T.SOFT]: 260, [T.BAR]: 170, [T.REIN]: 900, [T.HARD]: 1e9, [T.CRATE]: 1e9 };
 
@@ -924,12 +931,30 @@ function applyMapVariant(v) {
   }
   if (v.halls) { [[12, 5], [12, 6], [23, 7], [23, 8], [14, 17], [14, 18]].slice(0, 2 + (v.halls | 0) * 2).forEach(c => { if (grid[idx(c[0], c[1])] === T.SOFT) grid[idx(c[0], c[1])] = T.FLOOR; }); }
   if (v.sealed) { const ds = GROUND_DOORS.slice(); for (let k = 0; k < v.sealed && ds.length; k++) { const c = ds.splice(Math.floor(R_() * ds.length), 1)[0]; if (grid[idx(c[0], c[1])] === T.FLOOR) grid[idx(c[0], c[1])] = T.BAR; } }
+
+  if (v.gen || v.doors) {   // procedural layout: extra partitions with doorways, punched doorways, always keeping every room reachable
+    const reach = () => { const seen = new Uint8Array(GW * GH), st = [idx(2, 12)]; let n = 0; seen[st[0]] = 1;
+      while (st.length) { const c = st.pop(); n++; const x = c % GW, z = (c / GW) | 0; for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + d[0], Z = z + d[1]; if (X < 0 || Z < 0 || X >= GW || Z >= GH) continue; const j = idx(X, Z); if (seen[j]) continue; const g = grid[j]; if (g === T.FLOOR || g === T.OUT || g === T.BAR) { seen[j] = 1; st.push(j); } } } return n; };
+    const clear = (x, z) => nearDoor(x, z) || SPAWN_SPOTS.some(c => Math.abs(c[0] - x) <= 1 && Math.abs(c[1] - z) <= 1) || (x >= 7 && x <= 12 && z >= 13 && z <= 17) || (x >= 26 && x <= 28 && ((z >= 5 && z <= 9) || (z >= 15 && z <= 20))) || (x >= 14 && x <= 21 && z >= 8 && z <= 17);
+    let made = 0, tries = 0;
+    while (made < (v.gen | 0) && tries++ < 700) {
+      const hz = R_() < 0.5, len = 3 + Math.floor(R_() * 4), x0 = 8 + Math.floor(R_() * 19), z0 = 6 + Math.floor(R_() * 13), cells = [];
+      for (let k = 0; k < len; k++) { const x = hz ? x0 + k : x0, z = hz ? z0 : z0 + k; if (x > 27 || z > 19) break; cells.push([x, z]); }
+      if (cells.length < 3 || cells.some(c => grid[idx(c[0], c[1])] !== T.FLOOR || clear(c[0], c[1]))) continue;
+      const gap = 1 + Math.floor(R_() * (cells.length - 2)), gw = cells.length >= 5 ? 1 : 0, before = reach();
+      const walls = cells.filter((c, k) => k !== gap && k !== gap + gw); walls.forEach(c => { grid[idx(c[0], c[1])] = T.SOFT; });
+      if (reach() < before - walls.length) walls.forEach(c => { grid[idx(c[0], c[1])] = T.FLOOR; }); else made++;
+    }
+    const soft = []; for (let z = 6; z <= 19; z++) for (let x = 8; x <= 27; x++) { const i = idx(x, z); if (grid[i] !== T.SOFT || clear(x, z)) continue;
+      const fx = grid[idx(x - 1, z)] === T.FLOOR && grid[idx(x + 1, z)] === T.FLOOR, fz = grid[idx(x, z - 1)] === T.FLOOR && grid[idx(x, z + 1)] === T.FLOOR; if (fx !== fz) soft.push(i); }
+    for (let k = 0; k < (v.doors | 0) && soft.length; k++) grid[soft.splice(Math.floor(R_() * soft.length), 1)[0]] = T.FLOOR;
+  }
 }
 function buildMap() {
   grid.fill(T.OUT); floorKind.fill(0); wallHp.fill(0);
   // fence ring
-  fillRect(0, 0, GW - 1, 0, T.HARD); fillRect(0, GH - 1, GW - 1, GH - 1, T.HARD);
-  fillRect(0, 0, 0, GH - 1, T.HARD); fillRect(GW - 1, 0, GW - 1, GH - 1, T.HARD);
+  fillRect(0, 0, LGW - 1, 0, T.HARD); fillRect(0, LGH - 1, LGW - 1, LGH - 1, T.HARD);
+  fillRect(0, 0, 0, LGH - 1, T.HARD); fillRect(LGW - 1, 0, LGW - 1, LGH - 1, T.HARD);
   // building shell
   fillRect(6, 4, 29, 21, T.HARD);
   fillRect(7, 5, 28, 20, T.FLOOR);
@@ -949,7 +974,7 @@ function buildMap() {
   ROOMS.forEach(r => { for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) floorKind[idx(x, z)] = r.floor; });
   for (let z = 5; z <= 20; z++) for (let x = 7; x <= 28; x++) if (floorKind[idx(x, z)] === 0) floorKind[idx(x, z)] = 2;   // corridors and doorways are poured concrete
   // the streets around the building: two sidewalk cells next to the walls, then road
-  for (let z = 1; z < GH - 1; z++) for (let x = 1; x < GW - 1; x++) {
+  for (let z = 1; z < LGH - 1; z++) for (let x = 1; x < LGW - 1; x++) {
     if (x >= 6 && x <= 29 && z >= 4 && z <= 21) continue;
     const dx = x < 6 ? 6 - x : x > 29 ? x - 29 : 0, dz = z < 4 ? 4 - z : z > 21 ? z - 21 : 0;
     floorKind[idx(x, z)] = Math.max(dx, dz) <= 2 ? 11 : 10;
@@ -1142,7 +1167,7 @@ const FL = { on: false, cur: 0, store: [null, null, null, null], parked: [[], []
    ============================================================ */
 const BPM = { roofs: [], lh: 3.2, th: 0.4, on: false, w: 0, h: 0, nL: 1, L: [], ox: 0, oz: 0, win: [], name: '', sites: [[], []], spawns: { A: [], B: [], F: [] } };
 const STAIR_LV = [];
-const BP_CH = { '_': [0, 0], '.': [1, 0], '#': [2, 0], 'R': [3, 0], 's': [4, 0], 'b': [5, 0], 'c': [6, 0], 'w': [2, 1], 'h': [1, 2], 'A': [1, 3], 'B': [1, 4], 'F': [1, 5], 't': [1, 6], 'T': [1, 7], '1': [1, 8], '2': [1, 9], 'o': [1, 10], 'O': [0, 11] };
+const BP_CH = { '_': [0, 0], '.': [1, 0], '#': [2, 0], 'R': [3, 0], 's': [4, 0], 'b': [5, 0], 'c': [6, 0], 'w': [2, 1], 'h': [1, 2], 'A': [1, 3], 'B': [1, 4], 'F': [1, 5], 't': [1, 6], 'T': [1, 7], '1': [1, 8], '2': [1, 9], 'o': [1, 10], 'O': [0, 11], '%': [2, 12], '&': [3, 13], '$': [4, 14], '@': [5, 15], '=': [6, 16] };
 const FLOOR_NAMES_BP = ['GROUND FLOOR', 'FIRST FLOOR', 'SECOND FLOOR', 'THIRD FLOOR'];
 function parseBPMAP(txt) {
   const lines = String(txt).replace(/\r/g, '').split('\n'); let name = '3v3 Map', lh = 3.2, th = 0.4; const secs = []; let cur = null;
@@ -1167,7 +1192,7 @@ function bpSetup(m) {
   Object.assign(BPM, { on: true, w: m.w, h: m.h, nL: m.L.length, L: m.L, name: m.name, ox: (GW - m.w) >> 1, oz: (GH - m.h) >> 1, win: [], roofs: [], sites: [[], []], spawns: { A: [], B: [], F: [] } });
   const W = m.w, H = m.h, ox = BPM.ox, oz = BPM.oz;
   m.L.forEach((Lv, l) => { const ws = new Set(); BPM.roofs[l] = [];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const e = Lv.e[y * W + x], g = idx(ox + x, oz + y); if (e === 10 || e === 11) BPM.roofs[l].push({ cx: ox + x, cz: oz + y });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const e = Lv.e[y * W + x], g = idx(ox + x, oz + y); if (e === 10 || e === 11 || (e >= 12 && e <= 16)) BPM.roofs[l].push({ cx: ox + x, cz: oz + y });
       if (e === 1) ws.add(g); else if (e === 3) BPM.spawns.A.push({ l, cx: ox + x, cz: oz + y }); else if (e === 4) BPM.spawns.B.push({ l, cx: ox + x, cz: oz + y }); else if (e === 5) BPM.spawns.F.push({ l, cx: ox + x, cz: oz + y });
       else if (e === 8) BPM.sites[0].push({ l, cx: ox + x, cz: oz + y }); else if (e === 9) BPM.sites[1].push({ l, cx: ox + x, cz: oz + y }); }
     BPM.win[l] = ws; });
@@ -1946,7 +1971,7 @@ const WEAPONS = {
   type95: { id: 'type95', name: 'Type 95', slot: 0, kind: 'ar', sfx: 'ar', dmg: 28, rpm: 750, mag: 30, res: 150, reload: 2.3, modes: ['AUTO', 'SEMI'], spread: 0.008, rv: 0.0046, rh: 0.0018, pellets: 1, adsFov: 56, adsPos: 0.34, desc: 'Bullpup with a flat recoil curve.', stat: '28 dmg // 750 rpm // bullpup' },
   akm: { id: 'akm', name: 'AKM', slot: 0, kind: 'dmr', sfx: 'dmr', dmg: 39, rpm: 560, mag: 30, res: 90, reload: 2.6, modes: ['AUTO', 'SEMI'], spread: 0.014, rv: 0.0105, rh: 0.005, pellets: 1, adsFov: 60, adsPos: 0.34, desc: 'Heavier rounds, heavier kick.', stat: '39 dmg // 560 rpm' },
   vz58: { id: 'vz58', name: 'Vz. 58', slot: 0, kind: 'dmr', sfx: 'dmr', dmg: 34, rpm: 580, mag: 30, res: 120, reload: 2.5, modes: ['AUTO', 'SEMI'], spread: 0.011, rv: 0.0075, rh: 0.0032, pellets: 1, adsFov: 58, adsPos: 0.34, desc: 'Czech rifle with steady, controllable fire.', stat: '34 dmg // 580 rpm' },
-  smg12: { id: 'smg12', name: 'SMG-12', slot: 1, kind: 'smg', sfx: 'smg', dmg: 11, rpm: 900, mag: 32, res: 160, reload: 1.9, modes: ['AUTO', 'SEMI'], spread: 0.0125, rv: 0.0038, rh: 0.0024, pellets: 1, adsFov: 64, adsPos: 0.32, desc: 'Fast, light 9 mm with almost no kick. Great on the move.', stat: '11 dmg // 900 rpm // 32 rounds' },
+  smg12: { id: 'smg12', name: 'SMG-12', slot: 1, kind: 'smg', sfx: 'smg', dmg: 17, rpm: 950, mag: 32, res: 160, reload: 1.9, modes: ['AUTO', 'SEMI'], spread: 0.0125, rv: 0.0062, rh: 0.0042, pellets: 1, adsFov: 64, adsPos: 0.32, desc: 'Fast, light 9 mm with a lively kick. Great on the move.', stat: '17 dmg // 950 rpm // 32 rounds' },
   stg44: { id: 'stg44', name: 'StG 44', slot: 0, kind: 'ar', sfx: 'ar', dmg: 38, rpm: 520, mag: 30, res: 150, reload: 2.8, modes: ['AUTO', 'SEMI'], spread: 0.0085, rv: 0.0078, rh: 0.0032, pellets: 1, adsFov: 58, adsPos: 0.32, desc: 'LEGENDARY. The 1944 original that started the assault rifle: wooden furniture, a long curved magazine and a heavy 7.92 mm punch.', stat: '38 dmg // 520 rpm // legendary' },
   ak47:  { id: 'ak47', name: 'AK-47', slot: 0, kind: 'ar', sfx: 'ar', dmg: 36, rpm: 600, mag: 30, res: 120, reload: 2.5, modes: ['AUTO', 'SEMI'], spread: 0.013, rv: 0.0098, rh: 0.0046, pellets: 1, adsFov: 60, adsPos: 0.34, desc: 'Hits hard and kicks harder. Tame it in short bursts.', stat: '36 dmg // 600 rpm // heavy recoil' },
   famas: { id: 'famas', name: 'FAMAS', slot: 0, kind: 'ar', sfx: 'ar', dmg: 25, rpm: 950, mag: 25, res: 125, reload: 2.2, modes: ['AUTO', 'SEMI'], spread: 0.009, rv: 0.0048, rh: 0.002, pellets: 1, adsFov: 56, adsPos: 0.34, desc: 'French bullpup that empties a magazine in two seconds.', stat: '25 dmg // 950 rpm // bullpup' },
@@ -2593,8 +2618,8 @@ function updateLaser(dt) {
 /* ---------- bullet resolution ---------- */
 function rayVsEnemy(ox, oy, oz, dx, dy, dz, maxT, e) {
   // hit volumes match the models: a head sphere on the shoulders and a slim body column (shoulder top at ~1.53 m)
-  const sc = e.tp ? e.tp.scale : 1, fy0 = e.fy || 0, top = 1.54 * sc + fy0, hr = 0.15 * sc, hx = e.x, hy = 1.68 * sc + fy0, hz = e.z, br = 0.27 * sc;
-  let head = null, body = null;
+  const sc = e.tp ? e.tp.scale : 1, fy0 = e.fy || 0, top = 1.54 * sc + fy0, hr = (e.remote ? 0.24 : 0.15) * sc, hx = e.x, hy = 1.68 * sc + fy0, hz = e.z, br = 0.27 * sc;
+  let head = null, body = null, bodyHi = false;
   const lx = ox - hx, ly = oy - hy, lz = oz - hz, b = lx * dx + ly * dy + lz * dz, c = lx * lx + ly * ly + lz * lz - hr * hr, disc = b * b - c;
   if (disc >= 0) { const t = -b - Math.sqrt(disc); if (t > 0 && t < maxT) head = t; }
   const a = dx * dx + dz * dz;
@@ -2602,11 +2627,11 @@ function rayVsEnemy(ox, oy, oz, dx, dy, dz, maxT, e) {
     const px = ox - e.x, pz = oz - e.z, b2 = px * dx + pz * dz, c2 = px * px + pz * pz - br * br, d2 = b2 * b2 - a * c2;
     if (d2 >= 0) {
       const sq = Math.sqrt(d2); let t = (-b2 - sq) / a; const t2 = (-b2 + sq) / a;
-      if (t2 >= 0) { if (t < 0) t = 0; const y = oy + dy * t; if (y >= fy0 && y <= top && t < maxT) body = t; }
+      if (t2 >= 0) { if (t < 0) t = 0; const y = oy + dy * t; if (y >= fy0 && y <= top && t < maxT) { body = t; bodyHi = e.remote && y > 1.46 * sc + fy0; } }
     }
   }
   if (head !== null) return { t: head, head: true };
-  if (body !== null) return { t: body, head: false };
+  if (body !== null) return { t: body, head: bodyHi };
   return null;
 }
 let TB_SG = false;
@@ -2713,6 +2738,10 @@ function updatePunish(dt) {
 }
 function hurtPlayer(dmg, sx, sz) {
   if (!P.alive || G.phase !== 'action') return;
+  if (O2.shield && O2.shield.up && G.mode !== 'mp' && sx !== undefined && sz !== undefined) {   // a raised shield soaks fire from the front (Lure, Bypass) against the AI as well
+    const dx = sx - P.x, dz = sz - P.z, dd = Math.hypot(dx, dz) || 1; updateEyeBasis(); const fl = Math.hypot(eyeFwd.x, eyeFwd.z) || 1;
+    if ((dx * eyeFwd.x / fl + dz * eyeFwd.z / fl) / dd > 0.2) { O2.shield.hp -= dmg; playAt('clang', P.x, 1.2, P.z, 0.9); P.shake = Math.min(1, P.shake + 0.1); if (O2.shield.hp <= 0) { O2.shield = null; toast('Your shield broke'); } return; }
+  }
   dmg *= (P.op.armor || 1);
   P.hp -= dmg; P.vig = Math.min(1, P.vig + 0.5 + dmg / 60); P.shake = Math.min(1, P.shake + dmg / 80);
   const th = Math.atan2(-(sx - P.x), -(sz - P.z)); P.hits.push({ a: th, t: 1.6 });
@@ -3446,6 +3475,7 @@ function damageEnemy(e, dmg, head, sx, sz, aoe) {
   if (e.remote) { if (e.bait) { o2HitBait(e, dmg); return; } netHitRemote(e, dmg, head, aoe); return; }
   if (aoe === undefined || aoe === 'pen') flankNote(e, sx, sz);
   dmg *= e.tp.take;
+  if (e.role === 'duel' && e.bb && sx !== undefined) { e.aware = Math.max(e.aware, 1.2); e.lastSeen = { x: P.cx, z: P.cz }; e.lostT = 0; e.bb.hunchOn = false; e.bb.coverHold = 0; e.bb.heard = { x: sx, z: sz, t: e.bb.t, kind: 'shot', loud: true }; }   // hit from anywhere: snap round and fight
   if (e.tp.shield) { e.shAgg = Math.min(1, (e.shAgg || 0) + 0.3); if (e.shAgg > 0.2) dmg *= 1 - 0.4 * e.shAgg; }
   let front = false;
   if (e.tp.shield && e.shHp > 0 && sx !== undefined && aoe !== 'burn' && !(HIT_Y !== null && (HIT_Y < 0.38 || HIT_Y > 1.52 * e.tp.scale))) { const dx = sx - e.x, dz = sz - e.z, dd = Math.hypot(dx, dz) || 1; front = (-Math.sin(e.yaw) * dx - Math.cos(e.yaw) * dz) / dd > 0.3 && !(head && (aoe === undefined || aoe === 'pen')); }
@@ -3532,7 +3562,7 @@ function canSeePlayer(e) {
   const dx = P.cx - e.x, dz = P.cz - e.z, d = Math.hypot(dx, dz);
   if (d > e.tp.sight * sightMul() * (P.op && P.op.small ? 0.82 : 1) * (P.stance === 3 ? 0.7 : P.stance === 2 ? 0.85 : 1)) return false;
   const dot = (-Math.sin(e.yaw) * dx - Math.cos(e.yaw) * dz) / (d || 1);
-  if (d > 2.5 && dot < 0.3) return false;
+  if (d > (e.role === 'duel' ? 14 : 2.5) && dot < 0.3) return false;   // duelists have all-round awareness at close range: no more sneaking up behind one
   if (smokes.length && smokeBlocks(e.x, e.z, P.cx, P.cz)) return false;
   const ey = e.h - 0.18;
   return hasLOS(e.x, ey, e.z, P.cx, P.y - 0.12, P.cz) || hasLOS(e.x, ey, e.z, P.cx, Math.max(0.5, P.y - 0.7), P.cz);
@@ -3673,7 +3703,7 @@ function updateEnemy(e, dt) {
   if (e.percT <= 0) { e.percT = 0.09; sees = canSeePlayer(e); e.seeNow = sees; }
   if (sees) {
     { const hu = e.hu || { rt: 1 }, dd = Math.hypot(P.cx - e.x, P.cz - e.z), surprise = (e.state === 'hold' || e.state === 'return') ? 1.3 : 1;   // people take longer to register a far or unexpected target, and are quicker when jumpy
-      e.aware = Math.min(1.2, e.aware + dt / Math.max(0.12, e.df.react * e.tp.react * hu.rt * surprise * (1 + dd / 45) * (e.wary > 0 ? 0.7 : 1))); }
+      e.aware = Math.min(1.2, e.aware + dt / Math.max(0.12, e.df.react * e.tp.react * hu.rt * surprise * (1 + dd / 45) * (e.wary > 0 ? 0.7 : 1) * (e.role === 'duel' && dd < 10 ? 0.45 : 1))); }
     e.lockT = (e.lockT || 0) + dt;
     e.lastSeen = { x: P.cx, z: P.cz }; e.lostT = 0;
     if (e.aware >= 1 && e.state !== 'combat') { e.state = 'combat'; e.path = null; e.fireT = 0.15 + (e.hu ? rnd(0.1, 0.45) * e.hu.rt : 0); e.burstLeft = 0; e.strafeT = 0; alertAllies(e, P.cx, P.cz); }
@@ -3839,7 +3869,8 @@ function animateEnemy(e, dt) {
   const glance = idle ? Math.sin(tt * 0.6) * 0.55 * clamp(Math.sin(tt * 0.21) * 3, 0, 1) : 0;
   if (u.head) { u.head.rotation.y += (glance - u.head.rotation.y) * k8; u.head.rotation.x += ((e.flashT > 0 ? 0.5 : 0) - u.head.rotation.x) * k8; }
   const lean = (sprint ? 0.16 : (mv > 0.2 ? 0.04 : 0)) - 0.22 * fl;   // lean into a sprint, snap back on a hit
-  m.rotation.x += (lean - m.rotation.x) * k8; m.rotation.z = e.flashT > 0 ? Math.sin(tt * 9) * 0.05 : 0;
+  m.rotation.x += (lean - m.rotation.x) * k8; m.rotation.z = e.flashT > 0 ? Math.sin(tt * 9) * 0.05 : -(e.ln || 0) * (e.remote ? 0.34 : 0.28);   // remote players lean out of their peek
+  if (e.remote && e.ln) { const sh = 0.52 * e.ln; m.position.x -= Math.cos(e.yaw) * sh; m.position.z += Math.sin(e.yaw) * sh; }   // feet stay planted, the head sits at the peeked position
   m.scale.setScalar(e.tp.scale); m.visible = true;
 }
 /* ============================================================
@@ -5976,7 +6007,7 @@ function resetEvents() {
 }
 function randomFreeSpot(floorOnly) {
   for (let k = 0; k < 60; k++) {
-    const cx = rndi(1, GW - 2), cz = rndi(1, GH - 2), i = idx(cx, cz);
+    const cx = rndi(1, (BPM.on ? GW : LGW) - 2), cz = rndi(1, (BPM.on ? GH : LGH) - 2), i = idx(cx, cz);
     if (grid[i] !== T.FLOOR && grid[i] !== T.OUT) continue; if (floorKind[i] === 7 || floorKind[i] === 8 || floorKind[i] === 9) continue;
     const x = cellCenter(cx), z = cellCenter(cz);
     if (FL.cur === 1 && (cx < 7 || cx > 28 || cz < 5 || cz > 20)) continue;
@@ -6965,6 +6996,11 @@ function duelBrain(e, dt, sees, dp, toP) {
   if (!e.bb) return;
   duelSense(e, dt, sees, dp, toP);
   if (e.state !== 'combat' && b_sees(e)) e.state = 'combat';
+  { const b = e.bb;   // watchdog: if it has been standing still for a while without seeing you, stop waiting and go and find you
+    if ((e.moveSpd || 0) > 0.4 || b.sees || e.state === 'blind') b.idleT = 0; else b.idleT = (b.idleT || 0) + dt;
+    if (b.sees) b.hunchOn = false;
+    else if (!b.hunchOn && b.idleT > (b.late ? 3.5 : 14) && !e.pk && b.act !== 'lay' && !(e.flashT > 0)) { b.hunchOn = true; b.act = ''; b.idleT = 0; }
+    if (b.hunchOn) { if (aHunch(e, b, dt) === BT_OK) { b.hunchOn = false; b.act = ''; b.idleT = 0; } duLean(e, dt); return; } }
   if (e.bb.sees) e.pk = null;
   else if (e.state !== 'blind' && !e.bb.haz && !(e.bb.brkT > 0) && peekGate(e, dt, true)) { duLean(e, dt); return; }
   if (circleGuard(e, dt)) duLean(e, dt); else { DUEL_TREE(e); duLean(e, dt); }
@@ -7084,6 +7120,11 @@ const Net = { peer: null, host: false, id: -1, nextId: 1, hostConn: null, player
 const MP = { phase: 'idle', round: 0, atk: 0, t0: 0, dur: 0, wins: {}, ready: {}, mapTxt: '', bars: 0, camsLeft: 0, cams: [], rcams: [], bomb: null, plantT: 0, defT: 0, over: false, specId: -1, tickT: 0, beepT: 0, lastLeft: -1 };
 const NET_ALPH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const BP_DEFAULT = "BPMAP 2\nname: 3v3 Map\nsize: 26x14\ncell: 2m\nlevels: 3\nlevel_height: 3.2\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A B team spawns, F free-for-all spawn, 1 2 bomb sites\n--- level 0\n##########################\n#...c......tt..#......#..#\n#..............w......w..#\n#.A.c..........w......#..#\n##w##bb###.....#...#.....#\n#...#...111....R...#.....#\n#.A.#.cc111....##w##bb####\n#...#....##....#...s...B.#\n#...b.....#........s.....#\n#.A.b.....#..............#\n#..c##w#..#..###..s..B.B.#\n#.........#....st.s......#\n#.........#....st.s......#\n##########################\n--- level 1\n##########################\n#t.#.....#.TT............#\n#t.w.....w.......222.....#\n#..#.....#.c..###222#....#\n#..##b##b#....#..222#.R..#\n#...........h.w..ss.#....#\n#...........c.#.....#....#\n#bb####...#..c###bb###bb##\n#.....R...#bbb#..........#\n#..c..R...#...w..........#\n#...c.##w##t..#w#.c.###..#\n#..c......#t....T...w....#\n#.........#.....T...#....#\n##########################\n--- level 2\n################__________\n#T.#......#...h#__________\n#T.#..s...#....#__________\n#..#......#.#ww#__________\n#..#####..#....#__________\n#..b...........#__________\n#..b...........#__________\n#..##..s..#w#..#__________\n#w###..s..w.#..#__________\n#...#c.s..#.#..#__________\n#..hb..s..bTs..#__________\n#...b..s..bTs.h#__________\n#...#.....#.s..#__________\n################__________";
+const BP_MAPS = [
+  { key: "residence", name: "Residence", blurb: "Big 4-level house with a roofed yard. Sealed vault site, long sight lines.", txt: "BPMAP 2\nname: Residence\nsize: 40x28\ncell: 2m\nlevels: 4\nlevel_height: 2.6\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n########################################\n#......................................#\n#......................................#\n#..F................................F..#\n#...%wwwwwwww%.........................#\n#...oooooooooo.........................#\n#.......%w%@%..........................#\n#.......w.#.##w#....%%ww%%@%%w%........#\n#.......%....#.#....%oooo%o$oow........#\n#.......%##....w....@o=oo..s.o%........#\n#.......w....#t#....@ooo=#.#.%%%w%..A..#\n#....%w%%F#..#t#....%oooo#...%ooo%.....#\n#....%o=%##bb###..F.%#####.#.....%.....#\n#....wooo.c..oow....#tt....#.###w%..A..#\n#....%oo%...coo%....#####..#.#...%.....#\n#....%w%%##.#%o%....w..........c.%.....#\n#.......%....$o%....#...###.##...w..A..#\n#....#w##.c..#.w....%%o%###..#sss%.....#\n#....#..#....#.#....%oooB.....B..%.....#\n#....w.....c.#tw....wooo##b##.c..%.....#\n#....#c.#c...#t#....%ooo%111#..c.%.....#\n#....######w####....%%o%%111#..oo%.....#\n#............B......&ooo%R#####w%%.....#\n#...................&ooooo.tt#.........#\n#..F................%%%%%w####......F..#\n#......................................#\n#......................................#\n########################################\n--- level 1\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n_________%%w%w%%________________________\n_________%ooooo%________________________\n_________%oo%%%%_________%%%%___________\n_________%%oooT%_________%=o%___________\n______%%%%oo%oT%_________%oo%___________\n______woo@oo%%%%_____%%%%%o%%%%%%_______\n______woo%oo@22%%%%%%TT%ooo%o%oo%_______\n______%%%%oo%22&oooo@oo%o=o%o%=ow_______\n_________woo%22%%%%%%ooooooooooow_______\n_________woo%22%____%%w%%o==o%=o%_______\n_____%%%%%oo%%%%________wo==o%%%%_______\n_____woo%oooooow________%ooooooo%_______\n_____%ooooooo%T%________%%%%o%oh%_______\n_____%oo%oooo%T%________%oooo%%%%_______\n_____%%%%%ww%%%%________wh%%o%__________\n________________________%%%oow__________\n__________________________%TT%__________\n__________________________%%%%__________\n________________________________________\n________________________________________\n________________________________________\n--- level 2\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n_____________%%%________________________\n_____________%%%________________________\n____________%%%%_____%%%________________\n____________%oo%____%%%%________________\n____________%how____%%%%________________\n____________woo%________________________\n____________%oo%________________________\n____________%%%%________________________\n_____________%%%______________%%%_______\n_____________%%%______________%%%_______\n_____________%%%________%%%___%%%_______\n________________________%%%_____________\n________________________%%%%%%__________\n__________________________%%%%__________\n__________________________%%%%__________\n________________________________________\n________________________________________\n________________________________________\n--- level 3\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n____________%%%_________________________\n____________%%%_________________________\n____________%%%_________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________" },
+  { key: "foundry", name: "Foundry", blurb: "Compact works with a reinforced site room and a mezzanine site.", txt: "BPMAP 2\nname: Foundry\nsize: 32x22\ncell: 2m\nlevels: 2\nlevel_height: 3.2\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n################################\n#........R.......R......#......#\n#........R.......R......#......#\n#..F.....R..11...R..F...#....c.#\n#..c.....R..11...R..c...#......#\n#.....c..R.......R.........c...#\n#........R.B...B.R.............#\n#........R.......R......#......#\n#sss..sssssssbbsssss..ss#...A..#\n#.......................#...c..#\n#..F..c.........c....F..b......#\n#..........c.......c....b...A..#\n#.......c...............#..c...#\n#ssss..ssssss..sssss..ss#......#\n#........s.......s......#...A..#\n#........s..c....s.c....#....c.#\n#..ttt........B..b.............#\n#................b...c.....c...#\n#........s....c..s......#......#\n#...F....s.......s......#...cF.#\n#........s.......s......#......#\n################################\n--- level 1\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n######w#####w#####______________\n#................#______________\n#.......c.......c#______________\n#.............c..#______________\n#..........22....#______________\n#..........22....#______________\n#........c.....c.#______________\n#................#______________\n##################______________" },
+  { key: "terminal", name: "Terminal", blurb: "Open atrium, west offices and an east garage with a catwalk site.", txt: "BPMAP 2\nname: Terminal\nsize: 36x24\ncell: 2m\nlevels: 2\nlevel_height: 3.2\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n####################################\n#..........#............#..........#\n#..........#............#..........#\n#..F..c.......B.....B...#..c.......#\n#.......................#........c.#\n#..........#............#.....c....#\n#..........#...c....c...b..........#\n#ssbbssssss#............b.....F....#\n#..........R..........F.#..........#\n#..........R.....F......#...c......#\n#..11....c.b............#.......c..#\n#..11.B....b.c...c....c.#..........#\n#..........R............b.....c....#\n#..........R............b..........#\n#ssssss..ss#.....c......#........c.#\n#..........#............#.t........#\n#..........#...c....c...#.t....c...#\n#.....c....#............#.t........#\n#..................................#\n#............................c..c..#\n#..c....c..#............#........F.#\n#.....F....#...A.A.A....#...c......#\n#..........#............#..........#\n####################################\n--- level 1\n____________________________________\n____________________________________\n____________________________________\n____________________________________\n________________________###########_\n________________________#.........#_\n________________________#...c...c.#_\n________________________#.........#_\n________________________w.....22..#_\n________________________w.....22..#_\n________________________#.........#_\n________________________#...c.....#_\n________________________w........c#_\n________________________w.........#_\n________________________#.....c...#_\n________________________#.........#_\n________________________#...c...c.#_\n________________________#.........#_\n________________________###########_\n____________________________________\n____________________________________\n____________________________________\n____________________________________\n____________________________________" }
+];
 const netMe = () => Net.players[Net.id];
 const netAlly = id => { const a = Net.players[id], b = netMe(); return !!(Net.kind === 'pd' && a && b && a.team === b.team); };
 const mpRole = () => { const me = netMe(); return (Net.kind === 'pd' && me) ? (me.team === MP.atk ? 'atk' : 'def') : ''; };
@@ -7127,6 +7168,7 @@ function renderLobby() {
   if (!inRoom) return;
   const K = MPM[Net.kind]; $('lob-roomcode').textContent = Net.code; $('lob-kindtxt').textContent = K.name + ' // ' + K.blurb;
   if (Net.codeShown !== Net.code) { Net.codeShown = Net.code; lobQR(); }
+  renderVote();
   const list = Object.values(Net.players).sort((a, b) => a.id - b.id);
   $('lob-list').innerHTML = list.map(p => '<li>' + String(p.name).replace(/[<>&]/g, '') + (p.id === 0 ? ' <i>HOST</i>' : '') + (p.id === Net.id ? ' <i>YOU</i>' : '') + (Net.kind === 'pd' ? ' <b class="tm' + p.team + '">TEAM ' + (p.team ? 'B' : 'A') + '</b>' : '') + '</li>').join('');
   const go = $('lob-go'); go.hidden = !Net.host; go.disabled = list.length < 2;
@@ -7179,7 +7221,18 @@ function hostAccept(c) {
   const gone = () => { if (c.pid !== undefined && Net.players[c.pid]) netDrop(c.pid); };
   c.on('close', gone); c.on('error', gone);
 }
-function hostLobby() { bcast({ t: 'lobby', kind: Net.kind, list: Object.values(Net.players).map(p => ({ id: p.id, name: p.name, team: p.team, k: p.k, d: p.d })) }); }
+function hostLobby() { bcast({ t: 'lobby', kind: Net.kind, list: Object.values(Net.players).map(p => ({ id: p.id, name: p.name, team: p.team, k: p.k, d: p.d, v: p.vote })) }); }
+function mapWinner() {
+  const n = BP_MAPS.map(() => 0); Object.values(Net.players).forEach(p => { if (p.vote >= 0 && p.vote < n.length) n[p.vote]++; });
+  const top = Math.max(...n), pool = n.map((c, i) => c === top ? i : -1).filter(i => i >= 0); return pool[Math.floor(Math.random() * pool.length)];
+}
+function renderVote() {
+  const box = $('lob-vote'); if (!box) return; box.hidden = Net.kind !== 'pd'; if (box.hidden) return;
+  const n = BP_MAPS.map(() => 0); Object.values(Net.players).forEach(p => { if (p.vote >= 0 && p.vote < n.length) n[p.vote]++; });
+  const me = Net.players[Net.id], mine = me ? me.vote : -1;
+  box.innerHTML = '<h4>MAP VOTE (most votes wins, ties are random)</h4>' + BP_MAPS.map((m, i) => '<button type="button" data-i="' + i + '" class="' + (mine === i ? 'on' : '') + '"><b>' + m.name + '<i style="font-style:normal;color:var(--accent)">' + n[i] + ' vote' + (n[i] === 1 ? '' : 's') + '</i></b><span>' + m.blurb + '</span></button>').join('');
+  box.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.i; if (me) me.vote = i; netSend({ t: 'mapv', i }); renderVote(); }));
+}
 function fanout(m, except) { for (const p of Object.values(Net.players)) if (p.conn && p.id !== except && p.conn.open) { try { p.conn.send(m); } catch (e) { } } }
 function bcast(m) { m.f = 0; fanout(m, -1); onMsg(m); }
 function hostRoute(m) {
@@ -7191,6 +7244,7 @@ function hostRoute(m) {
   else if (T === 'plant') hostPlant(m);
   else if (T === 'defuse') hostDefuse(m);
   else if (T === 'bye') netDrop(m.f);
+  else if (T === 'mapv') { const p = Net.players[m.f]; if (p && m.i >= 0 && m.i < BP_MAPS.length) { p.vote = m.i | 0; hostLobby(); } }
 }
 function netSend(m) { m.f = Net.id; if (Net.host) hostRoute(m); else if (Net.hostConn && Net.hostConn.open) { try { Net.hostConn.send(m); } catch (e) { } } }
 function netJoin() {
@@ -7285,7 +7339,7 @@ function mpPickClose() {
 }
 function mpBegin(kind, mapTxt) {
   Prog.sanitize(); Prog.begin(); closeLobby(); clearTimeout(resultTimer); clearZombieMode();
-  Net.kind = kind; Net.phase = 'match'; Net.draw = false; Net.deadT = 0; MP.mapTxt = BP_DEFAULT; MP.round = 0; MP.wins = {}; MP.ready = {}; MP.over = false; MP.bomb = null; MP.rff = 0; MP.pickFor = 1; MP.pickAtk = 0; MP.otAtk = null; MP.ot = false; MP.used = new Set();
+  Net.kind = kind; Net.phase = 'match'; Net.draw = false; Net.deadT = 0; MP.mapTxt = mapTxt || BP_DEFAULT; MP.round = 0; MP.wins = {}; MP.ready = {}; MP.over = false; MP.bomb = null; MP.rff = 0; MP.pickFor = 1; MP.pickAtk = 0; MP.otAtk = null; MP.ot = false; MP.used = new Set();
   Object.values(Net.players).forEach(p => { p.k = 0; p.d = 0; p.alive = true; p.lv = 0; });
   G.mode = 'mp'; G.state = 'play'; G.phase = 'action'; G.paused = true; G.holdT = 0; stats.rounds++; G.night = false; applyLighting();
   mpAvatarsClear(); mpClearItems(); $('mpscore').classList.add('on'); mpHud(true);
@@ -7445,11 +7499,11 @@ function onMsg(m) {
   switch (m.t) {
     case 'lobby': {
       Net.kind = m.kind; const old = Net.players; Net.players = {};
-      m.list.forEach(r => { const o = old[r.id] || {}; Net.players[r.id] = Object.assign(o, { id: r.id, name: r.name, team: r.team, k: r.k, d: r.d }); });
+      m.list.forEach(r => { const o = old[r.id] || {}; Net.players[r.id] = Object.assign(o, { id: r.id, name: r.name, team: r.team, k: r.k, d: r.d, vote: r.v }); });
       if (Net.host) Object.values(Net.players).forEach(p => { if (old[p.id] && old[p.id].conn) p.conn = old[p.id].conn; });
       renderLobby(); break;
     }
-    case 'start': mpBegin(m.kind, m.map); break;
+    case 'start': MP.mapName = m.mname || ''; mpBegin(m.kind, m.map); if (Net.kind === 'pd' && MP.mapName) setTimeout(() => toast('Map: ' + MP.mapName), 600); break;
     case 'pk': mpNextPick(m); break;
     case 'rs': mpRoundSetup(m); break;
     case 'ph': mpSetPhase(m.ph, m.dur); if (m.ph === 'play') { showBanner('GO', Net.kind === 'pd' ? (mpRole() === 'atk' ? 'Plant the bomb' : 'Hold the sites') : ''); play2d('beep2', .9); if (!P.alive) setHint(''); } break;
@@ -7459,7 +7513,7 @@ function onMsg(m) {
       const p = Net.players[m.f]; if (!p) break; p.alive = !!m.a; p.hp = m.hp; const oldL = p.lv; p.lv = m.l || 0;
       if (!p.e) break; const e = p.e;
       if (m.o !== undefined && e.lookI !== m.o) { if (e.lookI === undefined && !netAlly(m.f) && OPERATORS[m.o]) feed(p.name + ' is playing ' + OPERATORS[m.o].name, false, escName(p.name) + ' is playing ' + opNameHtml(m.o)); try { applyOpLook(e, m.o); } catch (er) { } }
-      e.tx = m.x; e.tz = m.z; e.tyaw = m.ya; e.tfy = m.y || 0; e.netSpd = m.mv || 0;
+      e.tx = m.x; e.tz = m.z; e.tyaw = m.ya; e.tfy = m.y || 0; e.netSpd = m.mv || 0; e.tln = m.ln || 0; e.shUp = m.sh === 2; netShieldVis(e, m.sh | 0);
       if (!e.seen || oldL !== p.lv) { e.seen = true; e.x = m.x; e.z = m.z; e.yaw = m.ya; e.fy = m.y || 0; }
       if (m.a && !e.alive) { e.alive = true; e.x = m.x; e.z = m.z; e.yaw = m.ya; e.hp = 100; e.deadT = 0; e.model.rotation.x = 0; e.model.position.y = 0; }
       else if (!m.a && e.alive) { e.alive = false; e.deadT = 0; }
@@ -7500,10 +7554,10 @@ function netDmg(m) {
   const sh = Net.players[m.f], e = sh && sh.e;
   if (O2.shield && O2.shield.up && !m.x && e) {   // a raised shield soaks bullets from the front
     const dx = e.x - P.x, dz = e.z - P.z, dd = Math.hypot(dx, dz) || 1; updateEyeBasis(); const fl = Math.hypot(eyeFwd.x, eyeFwd.z) || 1;
-    if ((dx * eyeFwd.x / fl + dz * eyeFwd.z / fl) / dd > 0.35) { O2.shield.hp -= (+m.dmg || 0); playAt('clang', P.x, 1.2, P.z, 0.9); if (O2.shield.hp <= 0) { O2.shield = null; toast('Your shield broke'); } return; }
+    if ((dx * eyeFwd.x / fl + dz * eyeFwd.z / fl) / dd > 0.2) { O2.shield.hp -= (+m.dmg || 0); playAt('clang', P.x, 1.2, P.z, 0.9); if (O2.shield.hp <= 0) { O2.shield = null; toast('Your shield broke'); } return; }
   }
   Net.lastBy = m.f; Net.lastHead = !!m.h; Net.lastHitT = performance.now();
-  hurtPlayer(clamp(+m.dmg || 0, 0, 400), e ? e.x : P.x, e ? e.z : P.z);
+  hurtPlayer(clamp((m.h && !m.x) ? 400 : (+m.dmg || 0), 0, 400), e ? e.x : P.x, e ? e.z : P.z);   // a headshot is a one shot kill
 }
 /* shooter side: damage to a remote avatar is sent to its owner, who applies it to himself */
 function o2Rff(dmg, aoe) {   // reverse friendly fire: whatever you do to a teammate lands on you, and costs XP
@@ -7515,6 +7569,7 @@ function netHitRemote(e, dmg, head, aoe) {
   if (Net.players[e.pid] && netAlly(e.pid) && e.alive && mpPlaying() && aoe !== 'frag' && aoe !== 'burn') { o2Rff(dmg, aoe); return; }
   if (!Net.players[e.pid] || netAlly(e.pid) || aoe === 'frag' || !e.alive || !mpPlaying()) return;
   netSend({ t: 'hit', to: e.pid, dmg: Math.round(dmg), h: head ? 1 : 0, x: aoe && aoe !== 'pen' ? 1 : 0 });
+  if (e.shUp && !(aoe && aoe !== 'pen')) { const dx = P.x - e.x, dz = P.z - e.z, dd = Math.hypot(dx, dz) || 1; if (((-Math.sin(e.yaw)) * dx / dd + (-Math.cos(e.yaw)) * dz / dd) > 0.2) { playAt('clang', e.x, 1.2, e.z, 0.9); return; } }   // their shield soaked it
   stats.damage += dmg; P.hitT = 0.14; P.hitHead = !!head; play2d(head ? 'head' : 'hit', head ? .9 : .7);
 }
 function mpDied() {
@@ -7582,9 +7637,21 @@ function mpMakeAvatar(p) {
   }
   p.e = e; enemies.push(e);
 }
+function netShieldVis(e, st) {   // other players see a shield plate: held in front when raised, slung on the back when stowed
+  const m = e.model; if (!m) return;
+  if (st <= 0) { if (e.netPlate) e.netPlate.visible = false; return; }
+  if (!e.netPlate) { const pl = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.07), new THREE.MeshLambertMaterial({ color: 0x7d8a99, emissive: 0x111a22 })); e.netPlate = pl; m.add(pl); }
+  const up = st === 2; e.netPlate.visible = true; e.netPlate.position.set(0, up ? 0.95 : 1.05, up ? -0.6 : 0.3); e.netPlate.scale.setScalar(up ? 1 : 0.8);
+}
+let fpShield = null;
+function fpShieldUpdate() {   // your own raised shield, drawn in front of the camera
+  const on = !!(O2.shield && O2.shield.up && P.alive);
+  if (on && !fpShield) { fpShield = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 0.04), new THREE.MeshLambertMaterial({ color: 0x7d8a99, emissive: 0x16202a, transparent: true, opacity: 0.82 })); fpShield.position.set(0, -0.12, -0.55); fpShield.renderOrder = 5; camera.add(fpShield); }
+  if (fpShield) fpShield.visible = on;
+}
 function remoteStep(e, dt) {
   if (!e.alive) { e.deadT += dt; const k = Math.min(1, e.deadT / 0.5); e.model.rotation.x = -1.5 * k; e.model.position.y = (e.fy || 0) + 0.12 * k; return; }
-  const k = Math.min(1, dt * 14); e.x += (e.tx - e.x) * k; e.z += (e.tz - e.z) * k; e.yaw += angDiff(e.tyaw, e.yaw) * k; e.fy += ((e.tfy || 0) - e.fy) * k;
+  const k = Math.min(1, dt * 14); e.x += (e.tx - e.x) * k; e.z += (e.tz - e.z) * k; e.yaw += angDiff(e.tyaw, e.yaw) * k; e.fy += ((e.tfy || 0) - e.fy) * k; e.ln = (e.ln || 0) + ((e.tln || 0) - (e.ln || 0)) * k;
   e.moveSpd = e.netSpd || 0; e.state = 'combat'; e.t += dt; if (e.flashT > 0) e.flashT -= dt;
 }
 function netShot(ox, oy, oz, f, sfx) { netSend({ t: 'shot', l: FL.cur, ox: +ox.toFixed(2), oy: +oy.toFixed(2), oz: +oz.toFixed(2), dx: +f.x.toFixed(3), dy: +f.y.toFixed(3), dz: +f.z.toFixed(3), s: sfx }); }
@@ -7733,7 +7800,8 @@ function mpFrame(dt) {
   G.timer = MP.phase === 'play' || MP.phase === 'prep' || MP.phase === 'count' || MP.phase === 'between' ? mpRemain() : 0;
   $('objective').textContent = mpStatusText(); $('phase').textContent = K.name.toUpperCase() + (BPM.on ? '  //  ' + FLOOR_NAMES_BP[FL.cur] : '');
   const now = performance.now();
-  if (now - Net.sendT > 66) { Net.sendT = now; netSend({ t: 'st', l: FL.cur, hp: Math.round(P.hp), x: +P.x.toFixed(2), z: +P.z.toFixed(2), y: +(P.fy || 0).toFixed(2), ya: +P.yaw.toFixed(3), mv: +Math.min(6, P.speedNow || 0).toFixed(1), a: P.alive ? 1 : 0, o: loadout.op }); }
+  try { fpShieldUpdate(); } catch (er) { }
+  if (now - Net.sendT > 66) { Net.sendT = now; netSend({ t: 'st', l: FL.cur, hp: Math.round(P.hp), x: +(P.cx || P.x).toFixed(2), z: +(P.cz || P.z).toFixed(2), ln: +(P.lean || 0).toFixed(2), sh: O2.shield ? (O2.shield.up ? 2 : 1) : 0, y: +(P.fy || 0).toFixed(2), ya: +P.yaw.toFixed(3), mv: +Math.min(6, P.speedNow || 0).toFixed(1), a: P.alive ? 1 : 0, o: loadout.op }); }
   if (BPM.on) { BPN.flushT -= dt; if (BPN.flushT <= 0 && BPN.out.length) { BPN.flushT = 0.08; const q = BPN.out; BPN.out = []; q.forEach(o => netSend(o[2] === -1 ? { t: 'gl', l: o[0], i: o[1] } : { t: 'wd', l: o[0], i: o[1], d: Math.round(o[2]) })); } }
   if (!P.alive && Net.kind === 'dm' && now >= Net.deadT) mpRespawn();
   if (Net.kind === 'pd') {
@@ -7756,7 +7824,8 @@ function netInitUI() {
   $('lob-kind').addEventListener('change', lobKindUI); $('lob-map').addEventListener('change', lobKindUI);
   $('lob-go').addEventListener('click', () => {
     if (!Net.host || Object.keys(Net.players).length < 2) return;
-    bcast({ t: 'start', kind: Net.kind, map: Net.kind === 'pd' ? MP.mapTxt : '' });
+    let mtx = ''; if (Net.kind === 'pd') { const w = mapWinner(); mtx = BP_MAPS[w].txt; MP.mapName = BP_MAPS[w].name; }
+    bcast({ t: 'start', kind: Net.kind, map: mtx, mname: MP.mapName });
   });
   $('lob-leave').addEventListener('click', () => { mpLeave(); closeLobby(); });
   $('lob-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase(); });
@@ -7777,6 +7846,7 @@ function startRound(skip) {
   clearZombieMode(); G.mode = loadout.mode === 'defuse' ? 'defuse' : 'breach'; G.convT = 0; G.convMsg = false;
   if (skip !== undefined) G.skipDrone = !!skip;
   clearTimeout(resultTimer);
+  if (!loadout.mapKey && loadout.mode !== 'zombies') { const g0 = rollMapVote()[0]; loadout.mapVar = g0.v; toast('Generated map: ' + g0.name); }
   buildMap(); buildWorld(); buildFloors(); resetEvents(); mapDirty = true;
   if (REINF_N) setTimeout(() => toast('Defenders reinforced ' + REINF_N + ' walls. Steel plates will not break'), 2500);
   nades.forEach(n => { scene.remove(n.m); }); nades.length = 0;
@@ -8225,9 +8295,9 @@ function drawMarkers() {
   }
 }
 const mmCache = document.createElement('canvas'); mmCache.width = 440; mmCache.height = 320;
-const mmc = $('minimap').getContext('2d'); const MS = 12;
+const mmc = $('minimap').getContext('2d'); let MS = 12;
 function redrawMinimapCache() {
-  const g = mmCache.getContext('2d'); g.fillStyle = '#0a1018'; g.fillRect(0, 0, 440, 320);
+  MS = BPM.on ? 9 : 12; const g = mmCache.getContext('2d'); g.fillStyle = '#0a1018'; g.fillRect(0, 0, 440, 320);
   for (let z = 0; z < GH; z++) for (let x = 0; x < GW; x++) {
     const t = grid[idx(x, z)]; let c = null;
     if (t === T.HARD) c = '#6d7882'; else if (t === T.REIN) c = '#8b95a0'; else if (t === T.SOFT) c = '#e0a43c'; else if (t === T.BAR) c = '#b98a40'; else if (t === T.CRATE) c = '#4a3a28';
@@ -8597,8 +8667,8 @@ function assignGunSounds() {   // 8 primary-arm voices and 2 sidearm voices
 const MV_A = ['Granite', 'Hollow', 'Copper', 'Midnight', 'Harbor', 'Ashford', 'Ironwood', 'Summit'], MV_B = ['Row', 'Yard', 'Exchange', 'Depot', 'Annex', 'Works', 'Court', 'Terminal'];
 function rollMapVote() {
   const out = [{ key: 'base', name: 'Meridian Bank', desc: 'The standard layout.', stat: 'Classic', v: null }];
-  const mk = () => { const seed = Math.floor(Math.random() * 99999) + 1, r = mulb(seed), v = { seed, cover: Math.round(r() * 10), halls: r() < 0.55 ? (r() < 0.5 ? 1 : 2) : 0, sealed: r() < 0.5 ? 1 + Math.floor(r() * 3) : 0 };
-    const tags = []; if (v.cover > 4) tags.push('+' + v.cover + ' cover'); if (v.halls) tags.push('long halls'); if (v.sealed) tags.push(v.sealed + ' sealed doors');
+  const mk = () => { const seed = Math.floor(Math.random() * 99999) + 1, r = mulb(seed), v = { seed, cover: Math.round(r() * 10), halls: r() < 0.55 ? (r() < 0.5 ? 1 : 2) : 0, sealed: r() < 0.5 ? 1 + Math.floor(r() * 3) : 0, gen: 1 + Math.floor(r() * 4), doors: Math.floor(r() * 4) };
+    const tags = []; if (v.cover > 4) tags.push('+' + v.cover + ' cover'); if (v.halls) tags.push('long halls'); if (v.sealed) tags.push(v.sealed + ' sealed doors'); if (v.gen) tags.push(v.gen + ' new partition' + (v.gen > 1 ? 's' : '')); if (v.doors) tags.push(v.doors + ' new doorway' + (v.doors > 1 ? 's' : ''));
     return { key: 'v' + seed, name: MV_A[seed % 8] + ' ' + MV_B[(seed >> 3) % 8], desc: tags.length ? tags.join(', ') + '. Seed ' + seed + '.' : 'Open floor plan. Seed ' + seed + '.', stat: 'Seed ' + seed, v }; };
   out.length = 0; for (let i = 0; i < 3; i++) out.push(mk());
   return out;
