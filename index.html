@@ -54,6 +54,7 @@ body {
 #hitmark::after { transform: translate(-50%,-50%) rotate(-45deg); }
 #hitmark.head::before, #hitmark.head::after { background: var(--tag); }
 #hitmark.show { opacity: 1; transition: none; }
+#hitmark.shield::before, #hitmark.shield::after { background: #9fc4ff; width: 30px; height: 4px; }
 
 #timerbox { position: absolute; top: max(14px, env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); text-align: center; }
 #phase { font-size: 13px; color: var(--muted); letter-spacing: .2em; }
@@ -1316,7 +1317,7 @@ const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 220);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-const hemiLight = new THREE.HemisphereLight(0xdfe8f2, 0x4a4a44, 0.78); scene.add(hemiLight);
+const hemiLight = new THREE.HemisphereLight(0xe6eef6, 0x55554e, 0.92); scene.add(hemiLight);
 const sun = new THREE.DirectionalLight(0xfff0d8, 0.85);
 sun.position.set(-26, 46, 18);
 sun.target.position.set(36, 0, 26);
@@ -1990,6 +1991,13 @@ const WEAPONS = {
   fiveseven: { id: 'fiveseven', name: 'Five-seveN', slot: 1, kind: 'pistol', sfx: 'pistol', dmg: 27, rpm: 450, mag: 20, res: 80, reload: 1.5, modes: ['SEMI'], spread: 0.008, rv: 0.011, rh: 0.003, pellets: 1, adsFov: 68, adsPos: 0.26, desc: 'High capacity, low recoil.', stat: '27 dmg // 20 rounds' },
   usp:   { id: 'usp', name: 'USP .45', slot: 1, kind: 'pistol', sfx: 'pistol', dmg: 38, rpm: 400, mag: 12, res: 48, reload: 1.5, modes: ['SEMI'], spread: 0.008, rv: 0.018, rh: 0.004, pellets: 1, adsFov: 68, adsPos: 0.26, desc: 'Hard-hitting .45 with a 12 round magazine.', stat: '38 dmg // 12 rounds' }
 };
+/* extra weapons: built on a finished gun (same model and feel) with their own numbers */
+const XW = (base, o) => { WEAPONS[o.id] = Object.assign({}, WEAPONS[base], o, { model: WEAPONS[base].model || base }); };
+XW('deagle', { id: 'rhino', name: 'Rhino .357', dmg: 56, rpm: 200, mag: 6, res: 30, reload: 2.9, spread: 0.0055, rv: 0.046, rh: 0.007, desc: 'Six-shot revolver. Two to the chest, one to the head.', stat: '56 dmg // 6 shots' });
+XW('sr25', { id: 'vintorez', name: 'VSS Vintorez', dmg: 46, rpm: 520, mag: 20, res: 80, reload: 2.4, modes: ['SEMI', 'AUTO'], spread: 0.0055, rv: 0.0105, rh: 0.003, noiseMul: 0.45, desc: 'Quiet marksman rifle. Shots barely carry, so the defenders do not hear where you are.', stat: '46 dmg // semi or auto // quiet' });
+XW('m870', { id: 'ksg', name: 'KSG Pump', dmg: 11, pellets: 9, rpm: 96, mag: 12, res: 48, reload: 0.5, spread: 0.046, rv: 0.044, rh: 0.009, desc: 'Twelve shells and a quick pump. Falls off hard with distance.', stat: '9 x 11 dmg // 12 shells' });
+XW('m60', { id: 'bren', name: 'Bren Mk2', dmg: 41, rpm: 500, mag: 40, res: 160, reload: 4.0, spread: 0.0105, rv: 0.0078, rh: 0.0042, desc: 'Hits like a battle rifle, sprays like an LMG. Small box, big punch.', stat: '41 dmg // 40 rounds' });
+XW('g3', { id: 'carbine', name: 'M4 Carbine Burst', dmg: 33, rpm: 760, mag: 30, res: 150, reload: 2.1, modes: ['AUTO', 'SEMI'], spread: 0.0082, rv: 0.0046, rh: 0.002, desc: 'Light, accurate and quick on the draw. Easy to control.', stat: '33 dmg // 760 rpm' });
 const HEAD_MUL = 2.4;
 
 const OPERATORS = [
@@ -2102,6 +2110,7 @@ function gunTweak(id, g, m, L) {   // every long gun gets its own silhouette on 
 const KIND_WT = { flame: 1, lmg: 0.86, sniper: 0.94, dmr: 0.97, sg: 0.98, gl: 0.9, smg: 1.04, pistol: 1.06, magnum: 1.02 };
 const wMove = d => d ? (d.wt !== undefined ? d.wt : (KIND_WT[d.kind] || 1)) : 1;
 function buildGunModel(id) {
+  id = (WEAPONS[id] && WEAPONS[id].model) || id;   // new guns reuse a finished model
   const g = new THREE.Group(), parts = {};
   const hands = (rz, lz) => {
     vbox(g, 0.06, 0.08, 0.1, 'glove', 0.01, -0.14, rz, 0.25);            // trigger hand
@@ -2618,7 +2627,7 @@ function updateLaser(dt) {
 /* ---------- bullet resolution ---------- */
 function rayVsEnemy(ox, oy, oz, dx, dy, dz, maxT, e) {
   // hit volumes match the models: a head sphere on the shoulders and a slim body column (shoulder top at ~1.53 m)
-  const sc = e.tp ? e.tp.scale : 1, fy0 = e.fy || 0, top = 1.54 * sc + fy0, hr = (e.remote ? 0.24 : 0.15) * sc, hx = e.x, hy = 1.68 * sc + fy0, hz = e.z, br = 0.27 * sc;
+  const sc = e.tp ? e.tp.scale : 1, sh = e.remote && e.stH ? e.stH : 1, fy0 = e.fy || 0, top = 1.54 * sc * sh + fy0, hr = (e.remote ? 0.24 : 0.15) * sc, hx = e.x, hy = 1.68 * sc * sh + fy0, hz = e.z, br = 0.27 * sc;
   let head = null, body = null, bodyHi = false;
   const lx = ox - hx, ly = oy - hy, lz = oz - hz, b = lx * dx + ly * dy + lz * dz, c = lx * lx + ly * ly + lz * lz - hr * hr, disc = b * b - c;
   if (disc >= 0) { const t = -b - Math.sqrt(disc); if (t > 0 && t < maxT) head = t; }
@@ -2627,7 +2636,7 @@ function rayVsEnemy(ox, oy, oz, dx, dy, dz, maxT, e) {
     const px = ox - e.x, pz = oz - e.z, b2 = px * dx + pz * dz, c2 = px * px + pz * pz - br * br, d2 = b2 * b2 - a * c2;
     if (d2 >= 0) {
       const sq = Math.sqrt(d2); let t = (-b2 - sq) / a; const t2 = (-b2 + sq) / a;
-      if (t2 >= 0) { if (t < 0) t = 0; const y = oy + dy * t; if (y >= fy0 && y <= top && t < maxT) { body = t; bodyHi = e.remote && y > 1.46 * sc + fy0; } }
+      if (t2 >= 0) { if (t < 0) t = 0; const y = oy + dy * t; if (y >= fy0 && y <= top && t < maxT) { body = t; bodyHi = e.remote && y > 1.46 * sc * sh + fy0; } }
     }
   }
   if (head !== null) return { t: head, head: true };
@@ -2738,6 +2747,7 @@ function updatePunish(dt) {
 }
 function hurtPlayer(dmg, sx, sz) {
   if (!P.alive || G.phase !== 'action') return;
+  if (G.mode === 'mp' && typeof mpFrozen === 'function' && mpFrozen()) return;   // attackers cannot be hurt during prep (or the countdown)
   if (O2.shield && O2.shield.up && G.mode !== 'mp' && sx !== undefined && sz !== undefined) {   // a raised shield soaks fire from the front (Lure, Bypass) against the AI as well
     const dx = sx - P.x, dz = sz - P.z, dd = Math.hypot(dx, dz) || 1; updateEyeBasis(); const fl = Math.hypot(eyeFwd.x, eyeFwd.z) || 1;
     if ((dx * eyeFwd.x / fl + dz * eyeFwd.z / fl) / dd > 0.2) { O2.shield.hp -= dmg; playAt('clang', P.x, 1.2, P.z, 0.9); P.shake = Math.min(1, P.shake + 0.1); if (O2.shield.hp <= 0) { O2.shield = null; toast('Your shield broke'); } return; }
@@ -2874,12 +2884,12 @@ function detonateNade(n) {
       if (!e.alive) continue;
       const d = Math.hypot(e.x - n.x, e.z - n.z); if (d > 15 || !hasLOS(n.x, n.y + 0.3, n.z, e.x, 1.4, e.z)) continue;
       const facing = Math.cos(angDiff(Math.atan2(-(n.x - e.x), -(n.z - e.z)), e.yaw));
-      e.flashT = Math.max(e.flashT, (5.2 - d * 0.22) * (facing > -0.2 ? 1 : 0.45) * (e.role === 'duel' ? 0.4 : 1)); e.state = 'blind'; e.path = null;
+      e.flashT = Math.max(e.flashT, 0.85 * (5.2 - d * 0.22) * (facing > -0.2 ? 1 : 0.45) * (e.role === 'duel' ? 0.4 : 1) * (e.tp.special ? 0.35 : 1)); e.state = 'blind'; e.path = null;
     }
     if (P.alive && hasLOS(n.x, n.y + 0.3, n.z, P.x, camera.position.y, P.z)) {
       const d = Math.hypot(P.x - n.x, P.z - n.z);
-      if (d < 15) { updateEyeBasis(); const dv = Math.hypot(n.x - camera.position.x, n.z - camera.position.z) || 1; const dot = (eyeFwd.x * (n.x - camera.position.x) + eyeFwd.z * (n.z - camera.position.z)) / dv;
-        const k = (dot > 0 ? 1 : 0.35) * clamp(1.3 - d / 14, 0.2, 1); P.flashT = Math.max(P.flashT, 4.2 * k); P.flashMax = Math.max(P.flashMax, P.flashT); play2d('ring', .5 * k); }
+      if (d < 5) { updateEyeBasis();   // blind zone: within 5 m, strongest in the cone in front of you const dv = Math.hypot(n.x - camera.position.x, n.z - camera.position.z) || 1; const dot = (eyeFwd.x * (n.x - camera.position.x) + eyeFwd.z * (n.z - camera.position.z)) / dv;
+        const k = (dot > 0.35 ? 1 : dot > 0 ? 0.6 : 0.3) * clamp(1.25 - d / 7, 0.45, 1); P.flashT = Math.max(P.flashT, 4.2 * 0.85 * k); P.flashMax = Math.max(P.flashMax, P.flashT); play2d('ring', .5 * k); }
     }
     noiseEvent(n.x, n.z, 38, 'pop');
   }
@@ -2941,6 +2951,7 @@ const ETYPES = {
 };
 const ETYPE_MIX = ['marksman', 'std', 'dasher', 'rusher', 'marksman', 'std', 'rusher', 'dasher'];
 ETYPES.launcher = Object.assign({}, ETYPES.grenadier, { id: 'launcher', name: 'Launcher', tag: 'GLR', col: '#ff5a3a', accent: 0xa02a14, visor: 0xff5a3a, scale: 1.08, hp: 1.15, nadeN: 6, nade: 'frag', launcher: true });
+ETYPES.jugg = Object.assign({}, ETYPES.std, { id: 'jugg', name: 'Juggernaut', tag: 'JUG', col: '#ff2a2a', accent: 0x3a1a18, visor: 0xff2a2a, scale: 1.22, hp: 6, take: 0.55, dmg: 0.85, speed: 0.58, acc: 0.9, burst: [8, 14], pause: [0.35, 0.8], shotInt: 0.07, adv: 22, back: 1, advSpd: 1.7, strafe: [0, 0, 1, -1, 0], strafeSpd: 0.9, gunLen: 1.3, tracer: 0xff6a4a, special: true });
 ETYPES.spotter = Object.assign({}, ETYPES.std, { id: 'spotter', name: 'Camera Operator', tag: 'CAM', col: '#a98aff', accent: 0x5a3aa0, visor: 0xa98aff, hp: 0.8, spotter: true });
 for (const k in ETYPES) { const t = ETYPES[k]; t.accentMat = new THREE.MeshLambertMaterial({ color: t.accent }); t.visorMat = new THREE.MeshBasicMaterial({ color: t.visor }); }
 const EM = {
@@ -3249,11 +3260,11 @@ function ops2Update(dt) {
   }
   /* hacked camera feed (Cybus) */
   const fd = O2.feed, cf = $('camfeed');
-  if (fd && P.alive && G.phase === 'action') {
+  if (fd && P.alive && G.phase === 'action' && !G.paused) {
     fd.t -= dt; fd.scan -= dt; if (cf) { cf.classList.add('on'); const sp = cf.querySelector('span'); if (sp) sp.textContent = 'HACKED CAM // ' + Math.max(0, Math.ceil(fd.t)) + ' S'; }
     if (fd.scan <= 0) { fd.scan = 0.3; for (const e of o2foes()) { const dx = e.x - fd.x, dz = e.z - fd.z, d = Math.hypot(dx, dz); if (d > 24 || Math.abs(angDiff(Math.atan2(-dx, -dz), fd.yaw)) > 0.62) continue; if (hasLOS(fd.x, fd.y, fd.z, e.x, e.h - 0.3, e.z)) { e.tagged = true; e.tagT = Math.max(e.tagT || 0, 1.6); } } }
     if (fd.t <= 0) { O2.feed = null; if (cf) { cf.classList.remove('on'); const sp = cf.querySelector('span'); if (sp) sp.textContent = 'CAM 01 // LIVE'; } }
-  } else if (fd) { O2.feed = null; if (cf) cf.classList.remove('on'); }
+  } else if (fd && !G.paused) { O2.feed = null; if (cf) cf.classList.remove('on'); } else if (fd && cf) cf.classList.remove('on');
   /* mirrored bees from other players */
   for (const k in O2.rbees) { const r = O2.rbees[k]; r.age += dt; r.m.visible = !BPM.on || r.l === FL.cur; if (r.age > 0.7) { o2RBeeDrop(k); continue; } r.bt -= dt; if (r.bt <= 0) { r.bt = 0.7; playAt('beep2', r.x, r.y, r.z, 0.3); } const f = Math.sin(performance.now() * 0.06) * 0.5; if (r.m.userData && r.m.userData.w) r.m.userData.w.forEach((w, q) => { w.rotation.z = (q ? 1 : -1) * f; }); }
   /* my own bees tell everyone where they are */
@@ -3372,7 +3383,7 @@ const ROSTER = {
 };
 const ROLE_OF = { shield: 'guard', grenadier: 'guard', std: 'guard', rusher: 'rush', marksman: 'snipe', dasher: 'dart' };
 const ROLE_LEASH = { guard: 9, snipe: 7, dart: 32, rush: 70 };
-ROLE_OF.launcher = 'guard'; ROLE_OF.spotter = 'guard';
+ROLE_OF.jugg = 'rush'; ROLE_OF.launcher = 'guard'; ROLE_OF.spotter = 'guard';
 function spawnEnemies(n) {
   enemies.forEach(e => enemyGroup.remove(e.model)); enemies.length = 0;
   if (n === 0 || G.mode === 'zombies') return;
@@ -3381,7 +3392,15 @@ function spawnEnemies(n) {
     const c = nearestFree(r[1], r[2]);
     enemies.push(makeEnemy(i, r[0], cellCenter(c[0]) + rnd(-.3, .3), cellCenter(c[1]) + rnd(-.3, .3), r[0] === 'std', i % 3 === 0 ? 10 : 0));
   });
-  if (G.mode === 'breach' || G.mode === 'defuse') {   // rare specials: only some missions have them
+  G.special = '';
+  if ((G.mode === 'breach' || G.mode === 'defuse') && G.round >= 3 && G.round % 3 === 0) {   // a scheduled special every third round: juggernaut, then launcher + spotter, and so on
+    const nth = G.round / 3, c = nearestFree(22, 14);
+    if (nth % 2 === 1) { const e = makeEnemy(plan.length + 3, 'jugg', cellCenter(c[0]), cellCenter(c[1]), false, 0); e.leash = 40; enemies.push(e); G.special = 'JUGGERNAUT'; }
+    else {
+      const e = makeEnemy(plan.length + 1, 'launcher', cellCenter(c[0]), cellCenter(c[1]), true, 0); e.glT = 4; enemies.push(e);
+      const c2 = nearestFree(22, 11), s2 = makeEnemy(plan.length + 2, 'spotter', cellCenter(c2[0]), cellCenter(c2[1]), true, 0); s2.leash = 2; s2.pingT = 2; enemies.push(s2); G.special = 'LAUNCHER + SPOTTER';
+    }
+  } else if (G.mode === 'breach' || G.mode === 'defuse') {   // rare specials: only some missions have them
     if (Math.random() < 0.3) { const c = nearestFree(24, 18); const e = makeEnemy(plan.length + 1, 'launcher', cellCenter(c[0]), cellCenter(c[1]), true, 0); e.glT = 6; enemies.push(e); }
     if (Math.random() < 0.3) { const c = nearestFree(22, 11); const e = makeEnemy(plan.length + 2, 'spotter', cellCenter(c[0]), cellCenter(c[1]), true, 0); e.leash = 2; e.pingT = 2; enemies.push(e); }
   }
@@ -3398,8 +3417,9 @@ function makeEnemy(i, tid, x, z, guard, hpBonus) {
     id: i, x, z, yaw, hy: yaw, postX: x, postZ: z, h: 1.78 * tp.scale, tp, hp, maxHp: hp, alive: true, state: 'hold', model: makeEnemyModel(i, tp), t: rnd(0, 9), guard: !!guard, role: ROLE_OF[tid] || 'rush', leash: ROLE_LEASH[ROLE_OF[tid] || 'rush'], dMode: 'peek', dT: 0, dest: null,
     path: null, pathI: 0, pathVer: -1, pathT: 0, tgt: null, aware: 0, fireT: 0, burstLeft: 0, shotT: 0, flashT: 0, seeT: 0, lostT: 0, lastSeen: null, searchT: 0, searches: 0, wait: 0,
     floor: 0, followT: 0, strafe: 0, strafeT: 0, tagged: false, tagT: 0, legPh: 0, moveSpd: 0, deadT: 0, stuckT: 0, lastX: x, lastZ: z, percT: rnd(0, .1), crouchT: 0, droneSee: 0, df,
-    nades: tp.nade ? (tp.nadeN || 1) + (loadout.dif === 2 ? 1 : 0) : 0, nadeT: rnd(3, 7)
+    nades: tp.nade ? (tp.nadeN || 1) + (loadout.dif === 2 ? 1 : 0) : ((tid === 'std' && loadout.dif >= 1 && Math.random() < (loadout.dif === 2 ? 0.45 : 0.18)) ? 1 : 0), nadeT: rnd(3, 7)
   };
+  if (!tp.nade && e.nades) e.nadeType = Math.random() < 0.55 ? 'flash' : 'frag';   // veterans and elites carry a flash or a frag to flush you out of cover
   e.hu = { rt: rnd(0.8, 1.5), nerve: rnd(0.15, 1), steady: rnd(0.78, 1.25), cur: rnd(0.3, 1) };   // personality: reaction speed, composure, aim steadiness, curiosity
   e.mag = tp.id === 'dasher' ? rndi(5, 7) : tp.id === 'marksman' ? rndi(7, 10) : tp.shield ? rndi(12, 16) : rndi(20, 30); e.magMax = e.mag; e.reloadT = 0; e.coverT = 0; e.peekT = rnd(3, 8); e.lockT = 0; e.wary = 0; e.flinch = 0; e.listenT = rnd(2.5, 6); e.lstn = 0;
   if (tp.shield) { const pl = new THREE.Mesh(boxGeo(0.95, 1.1, 0.07), shieldMat.clone()); pl.position.set(0, 0.95, -0.6); e.model.add(pl); e.shHp = 500; e.shAgg = 0; e.shPlate = pl; const sl = new THREE.Mesh(boxGeo(0.6, 0.1, 0.08), tp.visorMat); sl.position.set(0, 1.5, -0.6); e.model.add(sl); }
@@ -3442,7 +3462,7 @@ const TANK_TYPES = { brute: 1, alpha: 1 };
 const STK = { n: 0, t: -99 };
 function streakKill() {
   const now = performance.now() / 1000; STK.n = now - STK.t < 6 ? STK.n + 1 : 1; STK.t = now;
-  if (STK.n >= 2) { feed(['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE'][Math.min(5, STK.n)]); play2d('beep2', 0.7); }
+  if (STK.n >= 2) { feed(['', '', 'DOUBLE KILL +15 XP', 'TRIPLE KILL +30 XP', 'QUAD KILL +45 XP', 'RAMPAGE +60 XP'][Math.min(5, STK.n)]); play2d('beep2', 0.7); if (Prog.kc) Prog.credit('strk', Math.min(4, STK.n - 1)); }
 }
 const CONTRACTS = [
   { text: 'Land 2 headshots', ok: c => c.heads >= 2 },
@@ -3500,7 +3520,7 @@ function damageEnemy(e, dmg, head, sx, sz, aoe) {
     e.alive = false; e.state = 'dead'; e.deadT = 0; e.tagged = false; e.dk = Math.floor(Math.random() * 3); e.dside = Math.random() < 0.5 ? -1 : 1; if (e.tp.shield && Prog.kc) Prog.kc.shield = (Prog.kc.shield || 0) + 1; stats.kills++; if (head) stats.heads++; streakKill();
     feed(e.tp.name + (head ? ' eliminated // headshot' : ' eliminated')); play2d('kill', .55);
     P.hitHead = !!head; checkObjective();
-    for (const o of enemies) if (o !== e && o.alive && !o.zombie && o.hu && o.role !== 'duel' && Math.hypot(o.x - e.x, o.z - e.z) < 14) { o.wary = 6; o.aware = Math.max(o.aware, 0.35); if (o.state === 'hold') o.hy = Math.atan2(-(e.x - o.x), -(e.z - o.z)); }   // seeing a friend drop makes people jumpy and careful
+    for (const o of enemies) if (o !== e && o.alive && !o.zombie && o.hu && o.role !== 'duel' && Math.hypot(o.x - e.x, o.z - e.z) < 14) { o.wary = 6; o.aware = Math.max(o.aware, 0.35); if (loadout.dif >= 1 && o.nades > 0 && Math.hypot(P.x - e.x, P.z - e.z) < 22) { o.lastSeen = { x: P.x, z: P.z }; o.lostT = Math.max(o.lostT || 0, 0.9); o.nadeT = Math.min(o.nadeT || 0, 1.2); } if (o.state === 'hold') o.hy = Math.atan2(-(e.x - o.x), -(e.z - o.z)); }   // seeing a friend drop makes people jumpy and careful
     if (G.mode !== 'dm') for (const o of enemies) if (o !== e && o.alive && !o.zombie && o.state !== 'combat' && o.state !== 'blind' && Math.hypot(o.x - e.x, o.z - e.z) < 28 && (o.role === 'rush' || o.role === 'dart' || o.assault)) { o.tgt = { x: P.x + rnd(-3, 3), z: P.z + rnd(-3, 3) }; o.state = 'hunt'; o.path = null; o.searches = 0; o.wait = 0; }
   }
 }
@@ -3871,7 +3891,7 @@ function animateEnemy(e, dt) {
   const lean = (sprint ? 0.16 : (mv > 0.2 ? 0.04 : 0)) - 0.22 * fl;   // lean into a sprint, snap back on a hit
   m.rotation.x += (lean - m.rotation.x) * k8; m.rotation.z = e.flashT > 0 ? Math.sin(tt * 9) * 0.05 : -(e.ln || 0) * (e.remote ? 0.34 : 0.28);   // remote players lean out of their peek
   if (e.remote && e.ln) { const sh = 0.52 * e.ln; m.position.x -= Math.cos(e.yaw) * sh; m.position.z += Math.sin(e.yaw) * sh; }   // feet stay planted, the head sits at the peeked position
-  m.scale.setScalar(e.tp.scale); m.visible = true;
+  m.scale.setScalar(e.tp.scale); if (e.remote && e.stH && e.stH < 0.999) m.scale.y = e.tp.scale * e.stH; m.visible = true;
 }
 /* ============================================================
    Zombies mode: waves, supply crates, zombie model and AI
@@ -4666,6 +4686,7 @@ const LV_K = 160;
 const lvlOf = xp => 1 + Math.floor(Math.sqrt(xp / LV_K));
 const xpAt = l => (l - 1) * (l - 1) * LV_K;
 const UNLOCK_LV = { op: {}, mode: { duel: 3, defend: 5 }, wpn: { shorty: 4, mosin: 12, smg12: 6, stg44: 36, m1911: 2, sb1: 2, m870: 2, uzi: 3, tec9: 4, mac10: 5, usp: 6, tango: 6, spas: 6, m3k: 6, bizon: 7, ump: 7, saiga12: 7, rev: 8, p90: 8, mp5: 9, mp9: 9, l85: 10, fiveseven: 11, m16a4: 11, aa12: 12, aug: 12, ak74: 13, g18: 14, svd: 14, fnc: 15, vz58: 15, rpk: 16, fal: 17, deagle: 18, g36: 18, galil: 18, m60: 19, acr: 20, type95: 21, sr25: 21, m14: 22, m4a4: 23, ak47: 24, m249: 24, akm: 25, kriss: 26, sg553: 27, mg5: 27, hk416: 28, g3: 29, famas: 30, scarh: 30, negev: 31, an94: 32, mcx: 33 }, gad: { flash: 2, smoke: 3 }, dif: { elite: 3 }, up: { thermal: 3 } };
+UNLOCK_LV.wpn.rhino = 15; UNLOCK_LV.wpn.ksg = 13; UNLOCK_LV.wpn.vintorez = 23; UNLOCK_LV.wpn.bren = 28; UNLOCK_LV.wpn.carbine = 19;
 const ACHS = [
   { id: 'first', name: 'First Blood', desc: 'Eliminate a target.', t: c => c.T.k >= 1 },
   { id: 'win1', name: 'Mission Complete', desc: 'Win a round.', t: c => c.T.wins >= 1 },
@@ -4758,7 +4779,7 @@ const Prog = {
   eff() { return DEV.on ? 99 : Prog.level(); },
   egg() { return Save.egg || DEV.on; },
   lock(kind, id) { if (kind === 'op') { const oo = OPERATORS.find(x => x.id === id); if (oo && !oo.ready) return 'P2'; } if (DEV.on) return 0; if (kind === 'wpn' && WEAPONS[id] && WEAPONS[id].secret && !Save.egg) return 99; const n = (UNLOCK_LV[kind] || {})[id] || 0; return n > Prog.level() ? n : 0; },
-  begin() { Prog.contract = CONTRACTS[Math.floor(Math.random() * CONTRACTS.length)]; Prog.kit0 = Save.inv.medkit || 0; clearTimeout(Prog.ctT); Prog.ctT = setTimeout(() => { if (G.state === 'play') feed('Contract: ' + Prog.contract.text + '  (+45 XP)'); }, 4500); Prog.R0 = { k: stats.kills, h: stats.heads, w: stats.walls, s: stats.shots, hit: stats.hits, tk: stats.taken || 0 }; Prog.kc = { mine: 0, bee: 0, gl: 0, shield: 0, mdes: 0, mel: 0 }; for (const k in RF) delete RF[k]; },
+  begin() { Prog.contract = CONTRACTS[Math.floor(Math.random() * CONTRACTS.length)]; Prog.kit0 = Save.inv.medkit || 0; clearTimeout(Prog.ctT); Prog.ctT = setTimeout(() => { if (G.state === 'play') feed('Contract: ' + Prog.contract.text + '  (+45 XP)'); }, 4500); Prog.R0 = { k: stats.kills, h: stats.heads, w: stats.walls, s: stats.shots, hit: stats.hits, tk: stats.taken || 0 }; Prog.kc = { mine: 0, bee: 0, gl: 0, shield: 0, mdes: 0, mel: 0, strk: 0 }; for (const k in RF) delete RF[k]; },
   credit(kind, n) { if (n > 0 && Prog.kc && kind in Prog.kc) Prog.kc[kind] += n; },
   award(win, zm) {
     if (!Prog.R0) Prog.begin();
@@ -4769,6 +4790,7 @@ const Prog = {
     if (Prog.kc && Prog.kc.shield) add('Shield breaker x' + Prog.kc.shield, Prog.kc.shield * 35);
     if (Prog.kc && Prog.kc.mdes) add('Mines destroyed x' + Prog.kc.mdes, Prog.kc.mdes * 15);
     if (Prog.kc && Prog.kc.mel) add('Melee kills x' + Prog.kc.mel, Prog.kc.mel * 20);
+    if (Prog.kc && Prog.kc.strk) add('Multi-kill bonus', Prog.kc.strk * 15);
     if (zm) {
       add('Wave ' + ZW.wave + ' reached', ZW.wave * 30); add('Zombies eliminated x' + kills, kills * 4); add('Headshots x' + heads, heads * 5); add('Time survived', Math.min(60, time / 12));
     } else if (G.mode === 'defuse') {
@@ -5801,7 +5823,7 @@ function stairInfo(x, z) {
   const r = RUNS[m.run], L = r.len || STAIR_L;
   const u = r.ax === 'x' ? (x - (r.sg > 0 ? r.cx0 * CELL : (r.cx0 + 1) * CELL)) * r.sg : (z - (r.sg > 0 ? r.cz0 * CELL : (r.cz0 + 1) * CELL)) * r.sg;
   const p = clamp(u / (L * CELL), 0, 0.9999), k = Math.floor(p * STAIR_N);
-  return { run: m.run, p, k, h: (k + 1) * STEP_H, role: m.role || (FL.cur === 0 ? 'b' : 't') };
+  return { run: m.run, p, k, h: (k + 1) * STEP_H, u, ln: L * CELL, role: m.role || (FL.cur === 0 ? 'b' : 't') };
 }
 const BOARDS = [[17, 12], [18, 12], [17, 13], [18, 13], [10, 11], [10, 12], [9, 18], [10, 18], [16, 6], [17, 6], [25, 6], [25, 18], [18, 18], [19, 18], [24, 12], [25, 12]];
 const BOARD_HP = 140;
@@ -7121,7 +7143,7 @@ const MP = { phase: 'idle', round: 0, atk: 0, t0: 0, dur: 0, wins: {}, ready: {}
 const NET_ALPH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const BP_DEFAULT = "BPMAP 2\nname: 3v3 Map\nsize: 26x14\ncell: 2m\nlevels: 3\nlevel_height: 3.2\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A B team spawns, F free-for-all spawn, 1 2 bomb sites\n--- level 0\n##########################\n#...c......tt..#......#..#\n#..............w......w..#\n#.A.c..........w......#..#\n##w##bb###.....#...#.....#\n#...#...111....R...#.....#\n#.A.#.cc111....##w##bb####\n#...#....##....#...s...B.#\n#...b.....#........s.....#\n#.A.b.....#..............#\n#..c##w#..#..###..s..B.B.#\n#.........#....st.s......#\n#.........#....st.s......#\n##########################\n--- level 1\n##########################\n#t.#.....#.TT............#\n#t.w.....w.......222.....#\n#..#.....#.c..###222#....#\n#..##b##b#....#..222#.R..#\n#...........h.w..ss.#....#\n#...........c.#.....#....#\n#bb####...#..c###bb###bb##\n#.....R...#bbb#..........#\n#..c..R...#...w..........#\n#...c.##w##t..#w#.c.###..#\n#..c......#t....T...w....#\n#.........#.....T...#....#\n##########################\n--- level 2\n################__________\n#T.#......#...h#__________\n#T.#..s...#....#__________\n#..#......#.#ww#__________\n#..#####..#....#__________\n#..b...........#__________\n#..b...........#__________\n#..##..s..#w#..#__________\n#w###..s..w.#..#__________\n#...#c.s..#.#..#__________\n#..hb..s..bTs..#__________\n#...b..s..bTs.h#__________\n#...#.....#.s..#__________\n################__________";
 const BP_MAPS = [
-  { key: "residence", name: "Residence", blurb: "Big 4-level house with a roofed yard. Sealed vault site, long sight lines.", txt: "BPMAP 2\nname: Residence\nsize: 40x28\ncell: 2m\nlevels: 4\nlevel_height: 2.6\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n########################################\n#......................................#\n#......................................#\n#..F................................F..#\n#...%wwwwwwww%.........................#\n#...oooooooooo.........................#\n#.......%w%@%..........................#\n#.......w.#.##w#....%%ww%%@%%w%........#\n#.......%....#.#....%oooo%o$oow........#\n#.......%##....w....@o=oo..s.o%........#\n#.......w....#t#....@ooo=#.#.%%%w%..A..#\n#....%w%%F#..#t#....%oooo#...%ooo%.....#\n#....%o=%##bb###..F.%#####.#.....%.....#\n#....wooo.c..oow....#tt....#.###w%..A..#\n#....%oo%...coo%....#####..#.#...%.....#\n#....%w%%##.#%o%....w..........c.%.....#\n#.......%....$o%....#...###.##...w..A..#\n#....#w##.c..#.w....%%o%###..#sss%.....#\n#....#..#....#.#....%oooB.....B..%.....#\n#....w.....c.#tw....wooo##b##.c..%.....#\n#....#c.#c...#t#....%ooo%111#..c.%.....#\n#....######w####....%%o%%111#..oo%.....#\n#............B......&ooo%R#####w%%.....#\n#...................&ooooo.tt#.........#\n#..F................%%%%%w####......F..#\n#......................................#\n#......................................#\n########################################\n--- level 1\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n_________%%w%w%%________________________\n_________%ooooo%________________________\n_________%oo%%%%_________%%%%___________\n_________%%oooT%_________%=o%___________\n______%%%%oo%oT%_________%oo%___________\n______woo@oo%%%%_____%%%%%o%%%%%%_______\n______woo%oo@22%%%%%%TT%ooo%o%oo%_______\n______%%%%oo%22&oooo@oo%o=o%o%=ow_______\n_________woo%22%%%%%%ooooooooooow_______\n_________woo%22%____%%w%%o==o%=o%_______\n_____%%%%%oo%%%%________wo==o%%%%_______\n_____woo%oooooow________%ooooooo%_______\n_____%ooooooo%T%________%%%%o%oh%_______\n_____%oo%oooo%T%________%oooo%%%%_______\n_____%%%%%ww%%%%________wh%%o%__________\n________________________%%%oow__________\n__________________________%TT%__________\n__________________________%%%%__________\n________________________________________\n________________________________________\n________________________________________\n--- level 2\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n_____________%%%________________________\n_____________%%%________________________\n____________%%%%_____%%%________________\n____________%oo%____%%%%________________\n____________%how____%%%%________________\n____________woo%________________________\n____________%oo%________________________\n____________%%%%________________________\n_____________%%%______________%%%_______\n_____________%%%______________%%%_______\n_____________%%%________%%%___%%%_______\n________________________%%%_____________\n________________________%%%%%%__________\n__________________________%%%%__________\n__________________________%%%%__________\n________________________________________\n________________________________________\n________________________________________\n--- level 3\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n____________%%%_________________________\n____________%%%_________________________\n____________%%%_________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________" },
+  { key: "residence", name: "Residence", blurb: "Big 4-level house with a roofed yard. Sealed vault site, long sight lines.", txt: "BPMAP 2\nname: Residence\nsize: 40x28\ncell: 2m\nlevels: 4\nlevel_height: 2.6\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n########################################\n#......................................#\n#.A.A..................................#\n#......................................#\n#.A.%wwwwwwww%.........................#\n#...oooooooooo.........................#\n#.......%w%@%..........................#\n#.......w.#.##w#....%%ww%%@%%w%........#\n#.......%....#.#....%oooo%o$oow........#\n#.......%##....w....@o=oo..s.o%........#\n#.......w....#t#....@ooo=#.#.%%%w%.....#\n#....%w%%.#..#t#....%oooo#...%ooo%.....#\n#....%o=%##bb###....%#####.#.....%.....#\n#....wooo.c..oow....#tt....#.###w%.....#\n#....%oo%...coo%....#####..#.#...%.....#\n#....%w%%##.#%o%....w..........c.%.....#\n#.......%....$o%....#...###.##...w.....#\n#....#w##.c..#.w....%%o%###..#sss%.....#\n#....#..#....#.#....%ooo...B.....%.....#\n#....w.....c.#tw....wooo##b##.c..%.....#\n#....#c.#c...#t#....%ooo%111#..c.%.....#\n#....######w####....%%o%%111#..oo%.....#\n#...................&ooo%R#####w%%.....#\n#...................&ooooo.tt#.........#\n#...................%%%%%w####.........#\n#......................................#\n#......................................#\n########################################\n--- level 1\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n_________%%w%w%%________________________\n_________%ooooo%________________________\n_________%oo%%%%_________%%%%___________\n_________%%oooT%_________%=o%___________\n______%%%%oo%oT%_________%oo%___________\n______woo@oo%%%%_____%%%%%o%%%%%%_______\n______woo%oo@22%%%%%%TT%ooo%o%oo%_______\n______%%%%oB%22&oooo@oo%o=o%o%=ow_______\n_________woo%22%%%%%%ooooooooooow_______\n_________woo%22%____%%w%%o==o%=o%_______\n_____%%%%%oo%%%%________wo==o%%%%_______\n_____woo%oooooow________%ooooooo%_______\n_____%ooooooo%T%________%%%%o%oh%_______\n_____%oo%oooo%T%________%ooBo%%%%_______\n_____%%%%%ww%%%%________wh%%o%__________\n________________________%%%oow__________\n__________________________%TT%__________\n__________________________%%%%__________\n________________________________________\n________________________________________\n________________________________________\n--- level 2\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n_____________%%%________________________\n_____________%%%________________________\n____________%%%%_____%%%________________\n____________%oo%____%%%%________________\n____________%how____%%%%________________\n____________woo%________________________\n____________%oo%________________________\n____________%%%%________________________\n_____________%%%______________%%%_______\n_____________%%%______________%%%_______\n_____________%%%________%%%___%%%_______\n________________________%%%_____________\n________________________%%%%%%__________\n__________________________%%%%__________\n__________________________%%%%__________\n________________________________________\n________________________________________\n________________________________________\n--- level 3\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n____________%%%_________________________\n____________%%%_________________________\n____________%%%_________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________\n________________________________________" },
   { key: "foundry", name: "Foundry", blurb: "Compact works with a reinforced site room and a mezzanine site.", txt: "BPMAP 2\nname: Foundry\nsize: 32x22\ncell: 2m\nlevels: 2\nlevel_height: 3.2\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n################################\n#........R.......R......#......#\n#........R.......R......#......#\n#..F.....R..11...R..F...#....c.#\n#..c.....R..11...R..c...#......#\n#.....c..R.......R.........c...#\n#........R.B...B.R.............#\n#........R.......R......#......#\n#sss..sssssssbbsssss..ss#...A..#\n#.......................#...c..#\n#..F..c.........c....F..b......#\n#..........c.......c....b...A..#\n#.......c...............#..c...#\n#ssss..ssssss..sssss..ss#......#\n#........s.......s......#...A..#\n#........s..c....s.c....#....c.#\n#..ttt........B..b.............#\n#................b...c.....c...#\n#........s....c..s......#......#\n#...F....s.......s......#...cF.#\n#........s.......s......#......#\n################################\n--- level 1\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n________________________________\n######w#####w#####______________\n#................#______________\n#.......c.......c#______________\n#.............c..#______________\n#..........22....#______________\n#..........22....#______________\n#........c.....c.#______________\n#................#______________\n##################______________" },
   { key: "terminal", name: "Terminal", blurb: "Open atrium, west offices and an east garage with a catwalk site.", txt: "BPMAP 2\nname: Terminal\nsize: 36x24\ncell: 2m\nlevels: 2\nlevel_height: 3.2\nfloor_thickness: 0.4\nlegend: _ void, . floor, # hard, R reinforced, s soft, b barricade, c crate, w window, h hatch (down), t stairs up, T stair landing, A attack spawn (team A), B defend spawn (team B), F free-for-all spawn, 1 2 bomb sites, o roof over floor, O roof over void\n--- level 0\n####################################\n#..........#............#..........#\n#..........#............#..........#\n#..F..c.......B.....B...#..c.......#\n#.......................#........c.#\n#..........#............#.....c....#\n#..........#...c....c...b..........#\n#ssbbssssss#............b.....F....#\n#..........R..........F.#..........#\n#..........R.....F......#...c......#\n#..11....c.b............#.......c..#\n#..11.B....b.c...c....c.#..........#\n#..........R............b.....c....#\n#..........R............b..........#\n#ssssss..ss#.....c......#........c.#\n#..........#............#.t........#\n#..........#...c....c...#.t....c...#\n#.....c....#............#.t........#\n#..................................#\n#............................c..c..#\n#..c....c..#............#........F.#\n#.....F....#...A.A.A....#...c......#\n#..........#............#..........#\n####################################\n--- level 1\n____________________________________\n____________________________________\n____________________________________\n____________________________________\n________________________###########_\n________________________#.........#_\n________________________#...c...c.#_\n________________________#.........#_\n________________________w.....22..#_\n________________________w.....22..#_\n________________________#.........#_\n________________________#...c.....#_\n________________________w........c#_\n________________________w.........#_\n________________________#.....c...#_\n________________________#.........#_\n________________________#...c...c.#_\n________________________#.........#_\n________________________###########_\n____________________________________\n____________________________________\n____________________________________\n____________________________________\n____________________________________" }
 ];
@@ -7238,6 +7260,7 @@ function bcast(m) { m.f = 0; fanout(m, -1); onMsg(m); }
 function hostRoute(m) {
   const T = m.t;
   if (T === 'st' || T === 'shot' || T === 'nade' || T === 'wd' || T === 'gl' || T === 'bar' || T === 'cam' || T === 'camx' || T === 'pulse' || T === 'o2') { fanout(m, m.f); if (m.f !== 0) onMsg(m); }
+  else if (T === 'pg') { const p = Net.players[m.f]; if (p && p.conn && p.conn.open) { try { p.conn.send({ t: 'pn', s: m.s }); } catch (e) { } } }
   else if (T === 'hit') { if (m.to === 0) onMsg(m); else { const p = Net.players[m.to]; if (p && p.conn && p.conn.open) p.conn.send(m); } }
   else if (T === 'died') hostDied(m);
   else if (T === 'rdy') { MP.ready[m.f] = true; }
@@ -7246,6 +7269,15 @@ function hostRoute(m) {
   else if (T === 'bye') netDrop(m.f);
   else if (T === 'mapv') { const p = Net.players[m.f]; if (p && m.i >= 0 && m.i < BP_MAPS.length) { p.vote = m.i | 0; hostLobby(); } }
 }
+function pingShow() {
+  let b = $('pingbox'); if (!b) { b = document.createElement('div'); b.id = 'pingbox'; b.style.cssText = 'position:fixed;right:10px;top:calc(env(safe-area-inset-top,0px) + 6px);z-index:6;font:600 11px ui-monospace,Menlo,monospace;letter-spacing:.08em;padding:3px 7px;background:rgba(8,12,16,.55);border:1px solid rgba(255,255,255,.12);pointer-events:none'; document.body.appendChild(b); }
+  const live = G.state === 'play' && Net.phase === 'match' && !$('menu').classList.contains('on');
+  if (!live) { b.style.display = 'none'; return; }
+  b.style.display = 'block';
+  if (Net.host) { b.textContent = 'HOST'; b.style.color = '#8fe0a0'; return; }
+  const r = Net.rtt || 0; b.textContent = 'PING ' + r + ' ms'; b.style.color = r < 70 ? '#8fe0a0' : r < 140 ? '#e0c050' : '#ff6a5a';
+}
+setInterval(() => { if (Net.hostConn && Net.hostConn.open && Net.phase === 'match') netSend({ t: 'pg', s: performance.now() }); pingShow(); }, 2000);
 function netSend(m) { m.f = Net.id; if (Net.host) hostRoute(m); else if (Net.hostConn && Net.hostConn.open) { try { Net.hostConn.send(m); } catch (e) { } } }
 function netJoin() {
   if (Net.busy) return; const code = ($('lob-code').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
@@ -7413,7 +7445,12 @@ function mpMatchEnd(m) {
   Net.board = mpBoard(); setHint(''); endRound(win, m.why || 'Match over');
 }
 function mpBoard() {
-  const list = Object.values(Net.players).sort((a, b) => b.k - a.k), ps = list.map(p => p.name + ' ' + p.k + '/' + p.d).join(' // ');
+  const list = Object.values(Net.players).sort((a, b) => b.k - a.k), ps = list.map(p => p.name + ' ' + p.k + '/' + p.d + (p.hs ? ' (' + p.hs + ' HS)' : '')).join(' // ');
+  const mvp = list.slice().sort((a, b) => ((b.k * 2 + (b.hs || 0) - b.d * 0.5) - (a.k * 2 + (a.hs || 0) - a.d * 0.5)))[0];
+  if (mvp && list.length > 1) return 'MVP ' + mvp.name + ' (' + mvp.k + ' kills, ' + (mvp.hs || 0) + ' headshots). ' + (function () { return mpBoard0(list, ps); })();
+  return mpBoard0(list, ps);
+}
+function mpBoard0(list, ps) {
   if (Net.kind === 'pd') return 'Rounds ' + (MP.wins[0] || 0) + ' : ' + (MP.wins[1] || 0) + '. ' + ps;
   if (Net.kind === 'duel') return 'Rounds ' + list.map(p => p.name + ' ' + (MP.wins[p.id] || 0)).join(' : ') + '. ' + ps;
   return ps;
@@ -7503,21 +7540,23 @@ function onMsg(m) {
       if (Net.host) Object.values(Net.players).forEach(p => { if (old[p.id] && old[p.id].conn) p.conn = old[p.id].conn; });
       renderLobby(); break;
     }
+    case 'pn': Net.rtt = Math.round(performance.now() - m.s); pingShow(); break;
     case 'start': MP.mapName = m.mname || ''; mpBegin(m.kind, m.map); if (Net.kind === 'pd' && MP.mapName) setTimeout(() => toast('Map: ' + MP.mapName), 600); break;
     case 'pk': mpNextPick(m); break;
     case 'rs': mpRoundSetup(m); break;
     case 'ph': mpSetPhase(m.ph, m.dur); if (m.ph === 'play') { showBanner('GO', Net.kind === 'pd' ? (mpRole() === 'atk' ? 'Plant the bomb' : 'Hold the sites') : ''); play2d('beep2', .9); if (!P.alive) setHint(''); } break;
     case 're': mpRoundEnd(m); break;
     case 'end': mpMatchEnd(m); break;
-    case 'st': {
-      const p = Net.players[m.f]; if (!p) break; p.alive = !!m.a; p.hp = m.hp; const oldL = p.lv; p.lv = m.l || 0;
+    case 'st': {  // delta messages: only changed keys arrive, p.sv holds the last known full state
+      const p = Net.players[m.f]; if (!p) break; { const q = p.sv || (p.sv = {}); for (const k in m) if (k !== 't' && k !== 'f') q[k] = m[k]; m = q; } p.alive = !!m.a; p.hp = m.hp; const oldL = p.lv; p.lv = m.l || 0;
       if (!p.e) break; const e = p.e;
       if (m.o !== undefined && e.lookI !== m.o) { if (e.lookI === undefined && !netAlly(m.f) && OPERATORS[m.o]) feed(p.name + ' is playing ' + OPERATORS[m.o].name, false, escName(p.name) + ' is playing ' + opNameHtml(m.o)); try { applyOpLook(e, m.o); } catch (er) { } }
       e.tx = m.x; e.tz = m.z; e.tyaw = m.ya; e.tfy = m.y || 0; e.netSpd = m.mv || 0; e.tln = m.ln || 0; e.shUp = m.sh === 2; netShieldVis(e, m.sh | 0);
+      { const pk = m.pk | 0; e.tpt = m.pt || 0; e.onSt = !!(pk & 32); e.afy = m.y || 0; e.lvR = p.lv; e.stance = pk & 3; e.adsN = (pk & 4) ? 1 : 0; e.sprN = (pk & 16) ? 1 : 0; if ((pk & 8) && !(e.rlN > 0)) e.rlN = 2.2; if (!(pk & 8)) e.rlN = 0; e.drS = m.dr | 0; if (e.drS) { e.dp = [m.dx, m.dy, m.dz, m.dw, m.df]; } }
       if (!e.seen || oldL !== p.lv) { e.seen = true; e.x = m.x; e.z = m.z; e.yaw = m.ya; e.fy = m.y || 0; }
       if (m.a && !e.alive) { e.alive = true; e.x = m.x; e.z = m.z; e.yaw = m.ya; e.hp = 100; e.deadT = 0; e.model.rotation.x = 0; e.model.position.y = 0; }
       else if (!m.a && e.alive) { e.alive = false; e.deadT = 0; }
-      if (oldL !== p.lv || (BPM.on && p.lv === FL.cur) !== enemies.includes(e)) mpAvatarsShow();
+      if (oldL !== p.lv || mpAvVis(p) !== enemies.includes(e)) mpAvatarsShow();
       break;
     }
     case 'shot': {
@@ -7533,7 +7572,7 @@ function onMsg(m) {
     case 'nade': {
       if (BPM.on && m.l !== undefined && m.l !== FL.cur) break;
       const mesh = new THREE.Mesh(nadeGeo, new THREE.MeshLambertMaterial({ color: m.ty === 'frag' ? 0x3d4a3a : m.ty === 'smoke' ? 0x8e949a : m.ty === 'gas' ? 0x6fae2e : m.ty === 'napalm' ? 0xd2552b : 0xb9bec4 })); scene.add(mesh);
-      nades.push({ m: mesh, type: m.ty, enemy: true, net: true, ally: netAlly(m.f), x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, fuse: m.fu, rest: false, impact: !!m.im, gm: m.gm || 1, dmgSmoke: !!m.ds, owner: m.f }); break;
+      mpThrowAnim(m.f); nades.push({ m: mesh, type: m.ty, enemy: true, net: true, ally: netAlly(m.f), x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, fuse: m.fu, rest: false, impact: !!m.im, gm: m.gm || 1, dmgSmoke: !!m.ds, owner: m.f }); break;
     }
     case 'hit': netDmg(m); break;
     case 'kill': mpKill(m); break;
@@ -7568,14 +7607,15 @@ function o2Rff(dmg, aoe) {   // reverse friendly fire: whatever you do to a team
 function netHitRemote(e, dmg, head, aoe) {
   if (Net.players[e.pid] && netAlly(e.pid) && e.alive && mpPlaying() && aoe !== 'frag' && aoe !== 'burn') { o2Rff(dmg, aoe); return; }
   if (!Net.players[e.pid] || netAlly(e.pid) || aoe === 'frag' || !e.alive || !mpPlaying()) return;
+  if (Net.kind === 'pd' && MP.phase === 'prep' && Net.players[e.pid].team === MP.atk) return;
   netSend({ t: 'hit', to: e.pid, dmg: Math.round(dmg), h: head ? 1 : 0, x: aoe && aoe !== 'pen' ? 1 : 0 });
-  if (e.shUp && !(aoe && aoe !== 'pen')) { const dx = P.x - e.x, dz = P.z - e.z, dd = Math.hypot(dx, dz) || 1; if (((-Math.sin(e.yaw)) * dx / dd + (-Math.cos(e.yaw)) * dz / dd) > 0.2) { playAt('clang', e.x, 1.2, e.z, 0.9); return; } }   // their shield soaked it
+  if (e.shUp && !(aoe && aoe !== 'pen')) { const dx = P.x - e.x, dz = P.z - e.z, dd = Math.hypot(dx, dz) || 1; if (((-Math.sin(e.yaw)) * dx / dd + (-Math.cos(e.yaw)) * dz / dd) > 0.2) { playAt('clang', e.x, 1.2, e.z, 0.9); P.hitT = 0.14; P.hitSh = true; P.hitHead = false; return; } }   // their shield soaked it: grey hit marker
   stats.damage += dmg; P.hitT = 0.14; P.hitHead = !!head; play2d(head ? 'head' : 'hit', head ? .9 : .7);
 }
 function mpDied() {
   const by = performance.now() - Net.lastHitT < 8000 ? Net.lastBy : -1;
-  P.vig = 1; netSend({ t: 'died', by, h: Net.lastHead ? 1 : 0 }); const me = netMe(); if (me) me.alive = false; mouse.l = mouse.r = false;
-  if (Net.kind === 'dm') { Net.deadT = performance.now() + 3000; showBanner('ELIMINATED', by >= 0 && Net.players[by] ? 'by ' + Net.players[by].name + '  //  respawning' : 'Respawning'); }
+  P.vig = 1; netSend({ t: 'died', by, h: Net.lastHead ? 1 : 0 }); if (by >= 0 && by !== Net.id && Net.players[by]) { MP.killCamId = by; MP.killCamUntil = performance.now() + 3200; MP.specId = by; } MP.specLab = ''; const me = netMe(); if (me) me.alive = false; mouse.l = mouse.r = false;
+  if (Net.kind === 'dm') { Net.deadT = performance.now() + 5000; showBanner('ELIMINATED', by >= 0 && Net.players[by] ? 'by ' + Net.players[by].name + '  //  respawning' : 'Respawning'); }
   else { showBanner('ELIMINATED', by >= 0 && Net.players[by] ? 'by ' + Net.players[by].name : ''); setHint('Spectating. Click or press Space to switch player'); }
 }
 function mpKill(m) {
@@ -7585,14 +7625,16 @@ function mpKill(m) {
   if (v && v.e) { v.e.alive = false; v.e.deadT = 0; }
   { const nm = (q, d) => q ? '<span class="' + (q.id === Net.id || (Net.kind === 'pd' && netAlly(q.id)) ? 'nb' : 'nr') + '">' + String(q.name).replace(/[<>&]/g, '') + '</span>' : d;
     feed('', !!(v && v.id === Net.id), nm(k, 'The world') + ' eliminated ' + nm(v, '?') + (m.h ? ' // headshot' : '')); }
+  if (k && m.h && m.k !== m.v) k.hs = (k.hs || 0) + 1;
   if (m.k === Net.id && m.v !== Net.id) { stats.kills++; if (m.h) stats.heads++; streakKill(); play2d('kill', .55); }
   mpHud(true);
 }
 /* ---------------- avatars and levels ---------------- */
 function mpAvatarsPark() { Object.values(Net.players).forEach(p => { if (p.e) { const i = enemies.indexOf(p.e); if (i >= 0) enemies.splice(i, 1); p.e.model.visible = false; } }); }
+function mpAvVis(p) { if (!BPM.on) return true; const l = p.lv || 0; return l === FL.cur || (!!(p.e && p.e.onSt) && Math.abs(l - FL.cur) === 1); }   // someone on a staircase is seen from the floor above or below
 function mpAvatarsShow() {   // the avatars on your level are real targets, the others are not in the world you see
   Object.values(Net.players).forEach(p => {
-    if (!p.e || p.id === Net.id) return; const same = !BPM.on || (p.lv || 0) === FL.cur, inn = enemies.indexOf(p.e) >= 0;
+    if (!p.e || p.id === Net.id) return; const same = mpAvVis(p), inn = enemies.indexOf(p.e) >= 0;
     if (same && !inn) { enemies.push(p.e); p.e.model.visible = true; } else if (!same && inn) { enemies.splice(enemies.indexOf(p.e), 1); p.e.model.visible = false; }
   });
   MP.cams.concat(MP.rcams).forEach(c => { c.mesh.visible = !BPM.on || c.l === FL.cur; });
@@ -7623,6 +7665,7 @@ function mpPlace() {
   P.yaw = Net.kind === 'pd' ? Math.atan2(-((GW * CELL / 2) - P.x), -((GH * CELL / 2) - P.z)) : Math.atan2(-(36 - P.x), -(26 - P.z));
   const meN = netMe(); if (meN) { meN.alive = true; meN.lv = FL.cur; meN.hp = P.hp; }
 }
+function mpThrowAnim(f) { const p = Net.players[f]; if (p && p.e) p.e.throwT = 0.55; }
 function mpRespawn() { mpPlace(); showBanner('GO', 'Spawn protection for 1.5 seconds'); play2d('beep2', .5); }
 function mpMakeAvatar(p) {
   const e = makeEnemy(300 + p.id, 'std', 0, 0, false, 0);
@@ -7645,14 +7688,24 @@ function netShieldVis(e, st) {   // other players see a shield plate: held in fr
 }
 let fpShield = null;
 function fpShieldUpdate() {   // your own raised shield, drawn in front of the camera
-  const on = !!(O2.shield && O2.shield.up && P.alive);
+  const on = !!(O2.shield && O2.shield.up && P.alive && !drone.alive);   // no shield plate over the drone camera
   if (on && !fpShield) { fpShield = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 0.04), new THREE.MeshLambertMaterial({ color: 0x7d8a99, emissive: 0x16202a, transparent: true, opacity: 0.82 })); fpShield.position.set(0, -0.12, -0.55); fpShield.renderOrder = 5; camera.add(fpShield); }
   if (fpShield) fpShield.visible = on;
 }
 function remoteStep(e, dt) {
   if (!e.alive) { e.deadT += dt; const k = Math.min(1, e.deadT / 0.5); e.model.rotation.x = -1.5 * k; e.model.position.y = (e.fy || 0) + 0.12 * k; return; }
-  const k = Math.min(1, dt * 14); e.x += (e.tx - e.x) * k; e.z += (e.tz - e.z) * k; e.yaw += angDiff(e.tyaw, e.yaw) * k; e.fy += ((e.tfy || 0) - e.fy) * k; e.ln = (e.ln || 0) + ((e.tln || 0) - (e.ln || 0)) * k;
-  e.moveSpd = e.netSpd || 0; e.state = 'combat'; e.t += dt; if (e.flashT > 0) e.flashT -= dt;
+  const k = Math.min(1, dt * 14); if (Math.hypot(e.tx - e.x, e.tz - e.z) > 5) { e.x = e.tx; e.z = e.tz; } e.pt = (e.pt || 0) + ((e.tpt || 0) - (e.pt || 0)) * k; e.x += (e.tx - e.x) * k; e.z += (e.tz - e.z) * k; e.yaw += angDiff(e.tyaw, e.yaw) * k; if (BPM.on && e.afy !== undefined) { const nt = e.afy + (e.lvR - FL.cur) * WALL_H; if (Math.abs(nt - (e.tfy || 0)) > 1.5) e.fy = nt; e.tfy = nt; } e.fy += ((e.tfy || 0) - e.fy) * k; e.ln = (e.ln || 0) + ((e.tln || 0) - (e.ln || 0)) * k;
+  e.moveSpd = (e.stance === 3 ? Math.min(e.netSpd || 0, 0.9) : e.netSpd) || 0; e.state = (e.sprN && !e.adsN) ? 'idle' : 'combat'; e.t += dt; if (e.flashT > 0) e.flashT -= dt;
+  if (e.rlN > 0) { e.rlN -= dt; e.reloadT = e.rlN; } else e.reloadT = 0;
+  const hs = e.stance === 3 ? 0.36 : e.stance === 2 ? 0.66 : e.stance === 1 ? 0.8 : 1; e.stH = (e.stH || 1) + (hs - (e.stH || 1)) * Math.min(1, dt * 10);
+  remoteDrone(e, dt);
+}
+function remoteDrone(e, dt) {
+  const on = e.drS && e.alive && e.dp && e.dp[4] === FL.cur && (!BPM.on || e.lvShown !== false);
+  if (!on) { if (e.drM) e.drM.visible = false; return; }
+  if (!e.drM) { const g = droneMesh.clone(); g.userData = { rotors: g.children.slice(2) }; scene.add(g); e.drM = g; e.drM.position.set(e.dp[0], e.dp[1], e.dp[2]); }
+  const g = e.drM, k = Math.min(1, dt * 12); g.visible = true; g.position.x += (e.dp[0] - g.position.x) * k; g.position.y += (e.dp[1] - g.position.y) * k; g.position.z += (e.dp[2] - g.position.z) * k; g.rotation.y = e.dp[3];
+  g.userData.rotors.forEach((r, i) => r.rotation.y += dt * (e.drS === 2 ? 40 : 4) * (i % 2 ? 1 : -1));
 }
 function netShot(ox, oy, oz, f, sfx) { netSend({ t: 'shot', l: FL.cur, ox: +ox.toFixed(2), oy: +oy.toFixed(2), oz: +oz.toFixed(2), dx: +f.x.toFixed(3), dy: +f.y.toFixed(3), dz: +f.z.toFixed(3), s: sfx }); }
 function netNade(n) { netSend({ t: 'nade', l: FL.cur, ty: n.type, x: n.x, y: n.y, z: n.z, vx: n.vx, vy: n.vy, vz: n.vz, fu: n.fuse, im: n.impact ? 1 : 0, gm: n.gm || 1, ds: n.dmgSmoke ? 1 : 0 }); }
@@ -7667,11 +7720,19 @@ function mpPulseHit(m) {
 }
 /* ---------------- spectating ---------------- */
 function mpSpecList() { const me = netMe(); const all = Object.values(Net.players).filter(p => p.id !== Net.id && p.alive && p.e); const mates = Net.kind === 'pd' ? all.filter(p => me && p.team === me.team) : []; return mates.length ? mates : all; }
-function mpSpecTarget() { const l = mpSpecList(); if (!l.length) return null; return l.find(p => p.id === MP.specId) || l[0]; }
+function mpSpecTarget() {
+  if (MP.killCamUntil > performance.now()) { const q = Net.players[MP.killCamId]; if (q && q.e && q.id !== Net.id) return q; }
+  const l = mpSpecList(); if (!l.length) return null; return l.find(p => p.id === MP.specId) || l[0];
+}
 function mpSpecCam() {
   const t = mpSpecTarget(); if (!t || !t.e) return false;
   if (BPM.on && t.lv !== undefined && t.lv !== FL.cur) switchFloor(t.lv, { silent: true });
-  const e = t.e; camera.position.set(e.x, (e.fy || 0) + 1.6, e.z); camera.rotation.set(0, e.yaw, 0); camera.fov = 75; camera.updateProjectionMatrix(); return true;
+  const e = t.e, kc = MP.killCamUntil > performance.now(), eh = 1.6 * (e.stH || 1) - (e.adsN ? 0.03 : 0), ln = e.ln || 0;
+  camera.position.set(e.x - Math.cos(e.yaw) * 0.45 * ln, (e.fy || 0) + eh, e.z + Math.sin(e.yaw) * 0.45 * ln);
+  camera.rotation.set(clamp(e.pt || 0, -1.4, 1.4), e.yaw, -ln * 0.3, 'YXZ'); camera.fov = e.adsN ? 55 : 75; camera.updateProjectionMatrix();
+  const lab = (kc ? 'KILL CAM  //  ' : 'SPECTATING  //  ') + String(t.name).replace(/[<>&]/g, '') + (kc ? '' : '  //  Space: next player');
+  if (MP.specLab !== lab) { MP.specLab = lab; setHint(lab); }
+  return true;
 }
 function mpSpecNext() { const l = mpSpecList(); if (!l.length) return; const i = l.findIndex(p => p.id === MP.specId); MP.specId = l[(i + 1) % l.length].id; }
 window.addEventListener('mousedown', () => { if (G.mode === 'mp' && !P.alive && Net.phase === 'match' && MP.phase !== 'pick') mpSpecNext(); });
@@ -7801,7 +7862,17 @@ function mpFrame(dt) {
   $('objective').textContent = mpStatusText(); $('phase').textContent = K.name.toUpperCase() + (BPM.on ? '  //  ' + FLOOR_NAMES_BP[FL.cur] : '');
   const now = performance.now();
   try { fpShieldUpdate(); } catch (er) { }
-  if (now - Net.sendT > 66) { Net.sendT = now; netSend({ t: 'st', l: FL.cur, hp: Math.round(P.hp), x: +(P.cx || P.x).toFixed(2), z: +(P.cz || P.z).toFixed(2), ln: +(P.lean || 0).toFixed(2), sh: O2.shield ? (O2.shield.up ? 2 : 1) : 0, y: +(P.fy || 0).toFixed(2), ya: +P.yaw.toFixed(3), mv: +Math.min(6, P.speedNow || 0).toFixed(1), a: P.alive ? 1 : 0, o: loadout.op }); }
+  { const st = Net.stL || (Net.stL = {}), mvN = P.speedNow || 0, dy = Math.abs(angDiff(P.yaw, st.yw === undefined ? P.yaw : st.yw)), busy = mvN > 0.2 || dy > 0.01 || P.ads > 0.1 || P.reloading || drone.out || Math.abs(P.lean || 0) > 0.02;
+    const gap = busy ? 33 : (now - (st.full || 0) > 1400 ? 0 : 350);
+    const pk = (P.stance | 0) | (P.ads > 0.5 ? 4 : 0) | (P.reloading ? 8 : 0) | (P.sprint && mvN > 3 ? 16 : 0) | (P.stair ? 32 : 0), dr = drone.out ? (drone.alive ? 2 : 1) : 0;
+    if (now - Net.sendT >= gap && (gap > 0 || now - Net.sendT > 66)) {
+      Net.sendT = now; const full = now - (st.full || 0) > 1400; if (full) st.full = now;
+      const v = { l: FL.cur, hp: Math.round(P.hp), x: +(P.cx || P.x).toFixed(2), z: +(P.cz || P.z).toFixed(2), ln: +(P.lean || 0).toFixed(2), sh: O2.shield ? (O2.shield.up ? 2 : 1) : 0, y: +(P.fy || 0).toFixed(2), ya: +P.yaw.toFixed(3), mv: +Math.min(6, mvN).toFixed(1), a: P.alive ? 1 : 0, o: loadout.op, pk: pk, dr: dr, pt: +P.pitch.toFixed(2) };
+      if (dr) { v.dx = +drone.x.toFixed(1); v.dy = +drone.y.toFixed(1); v.dz = +drone.z.toFixed(1); v.dw = +drone.yaw.toFixed(2); v.df = drone.floor; }
+      const msg = { t: 'st' }; let n = 0;
+      for (const k in v) { if (full || st[k] !== v[k]) { msg[k] = v[k]; st[k] = v[k]; n++; } }
+      st.yw = P.yaw; if (n) netSend(msg);
+    } }
   if (BPM.on) { BPN.flushT -= dt; if (BPN.flushT <= 0 && BPN.out.length) { BPN.flushT = 0.08; const q = BPN.out; BPN.out = []; q.forEach(o => netSend(o[2] === -1 ? { t: 'gl', l: o[0], i: o[1] } : { t: 'wd', l: o[0], i: o[1], d: Math.round(o[2]) })); } }
   if (!P.alive && Net.kind === 'dm' && now >= Net.deadT) mpRespawn();
   if (Net.kind === 'pd') {
@@ -7861,7 +7932,7 @@ function startRound(skip) {
   hideMenu(); $('drone').classList.remove('on'); precompile();
   camera.fov = 75; camera.updateProjectionMatrix();
   updateFloorLabel(); $('objective').textContent = G.mode === 'defuse' ? 'DEFUSE ALL THREE BOMBS' : 'BREACH THE VAULT AND TAKE THE INTEL'; $('objbar').style.display = 'none';
-  if (G.night) showBanner('NIGHT OPS', 'Low light. Defenders see less far  //  ' + kn('drone') + ' launches your drone'); else showBanner('GO', 'Round ' + G.round + '  //  ' + kn('drone') + ' launches your drone'); play2d('beep2', .8);
+  if (G.night) showBanner('NIGHT OPS', 'Low light. Defenders see less far  //  ' + kn('drone') + ' launches your drone'); else showBanner(G.special ? 'SPECIAL: ' + G.special : 'GO', 'Round ' + G.round + '  //  ' + kn('drone') + ' launches your drone'); play2d('beep2', .8);
   setHint('');
   if (!G.captured && G.lockOK) requestLock();
   initAudio();
@@ -7953,6 +8024,9 @@ function toggleDrone() {
     $('drone').classList.add('on'); toast('Drone live (' + drone.count + ' drone' + (drone.count > 1 ? 's' : '') + ' in the kit). ' + kn('drone') + ' parks it, or stows it next to you');
   });
 }
+function fsSupported() { const d = document, el = d.documentElement; return !!((d.fullscreenEnabled || d.webkitFullscreenEnabled) && (el.requestFullscreen || el.webkitRequestFullscreen)); }
+function fsSync() { const on = !!(document.fullscreenElement || document.webkitFullscreenElement), ok = fsSupported(); ['fs-main', 'fs-pause'].forEach(id => { const b = $(id); if (b) { b.hidden = !ok; b.textContent = on ? 'Exit fullscreen' : 'Fullscreen'; } }); try { window.dispatchEvent(new Event('resize')); } catch (e) { } }
+document.addEventListener('fullscreenchange', fsSync); document.addEventListener('webkitfullscreenchange', fsSync);
 function toggleFullscreen() {
   const d = document, el = d.documentElement;
   const on = d.fullscreenElement || d.webkitFullscreenElement;
@@ -7968,7 +8042,8 @@ function droneSolid(cx, cz, y) {
   return t >= T.HARD || t === T.SOFT && false;
 }
 function droneSurfY(x, z) { if (BPM.on) return null; const si = FL.on ? stairInfo(x, z) : null; return si ? (FL.cur === 0 ? si.h : si.h - WALL_H) : null; }
-function droneCeil(x, z) { return (!BPM.on && FL.on && FL.cur === 0 && stairInfo(x, z)) ? WALL_H + 2.6 : 2.6; }
+function droneStairRole(x, z) { if (!BPM.on || !FL.on) return null; const mp = STAIR_LV[FL.cur], m = mp && mp.get(idx(cellC(x), cellC(z))); return m ? m.role : null; }
+function droneCeil(x, z) { if (BPM.on) return (droneStairRole(x, z) === 'b' && FL.store[FL.cur + 1]) ? WALL_H + 2.6 : 2.6; return (FL.on && FL.cur === 0 && stairInfo(x, z)) ? WALL_H + 2.6 : 2.6; }
 function droneFloorY(x, z) { const sy = droneSurfY(x, z); return sy !== null ? Math.max(0.3, sy + 0.3) : 0.3; }
 function droneSwitch(n) {
   const old = FL.cur; if (!FL.on || n === old) return;
@@ -8005,11 +8080,16 @@ function updateDrone(dt) {
   mx += fx * TC.my + rx * TC.mx; mz += fz * TC.my + rz * TC.mx;
   const l = Math.hypot(mx, mz); if (l > 0) droneMove(drone, mx / l * sp, mz / l * sp, 0.22);
   if (keys.Space) { const ny = Math.min(droneCeil(drone.x, drone.z), drone.y + 2 * dt); if (!droneCollides(drone.x, drone.z, ny, 0.22)) drone.y = ny; }
-  if (keys.KeyC || keys.ControlLeft) { const ny = Math.max(FL.cur === 1 && droneSurfY(drone.x, drone.z) !== null ? -9 : droneFloorY(drone.x, drone.z), drone.y - 2 * dt); if (!droneCollides(drone.x, drone.z, ny, 0.22)) drone.y = ny; }
+  if (keys.KeyC || keys.ControlLeft) { const ny = Math.max((BPM.on ? (droneStairRole(drone.x, drone.z) === 't' && FL.cur > 0) : (FL.cur === 1 && droneSurfY(drone.x, drone.z) !== null)) ? -9 : droneFloorY(drone.x, drone.z), drone.y - 2 * dt); if (!droneCollides(drone.x, drone.z, ny, 0.22)) drone.y = ny; }
   { const cl = droneCeil(drone.x, drone.z); if (drone.y > cl) drone.y = Math.max(cl, drone.y - 3 * dt); }   // the roof is solid except over the stairwells
   if (FL.on && !BPM.on && stairInfo(drone.x, drone.z)) {   // through the stairwell opening to the other storey
     if (FL.cur === 0 && drone.y > WALL_H + 0.05) { droneSwitch(1); toast('Drone: upper floor'); }
     else if (FL.cur === 1 && drone.y < -0.05) { droneSwitch(0); toast('Drone: ground floor'); }
+  }
+  if (FL.on && BPM.on) {   // multi-storey maps: fly up and down through the stairwells
+    const rl = droneStairRole(drone.x, drone.z);
+    if (rl === 'b' && drone.y > WALL_H + 0.05 && FL.store[FL.cur + 1]) { droneSwitch(FL.cur + 1); toast('Drone: ' + floorName(FL.cur)); }
+    else if (rl === 't' && drone.y < -0.05 && FL.cur > 0) { droneSwitch(FL.cur - 1); toast('Drone: ' + floorName(FL.cur)); }
   }
   arrowLook(dt, drone);
   drone.t += dt;
@@ -8159,7 +8239,7 @@ function updatePlayer(dt) {
   // recoil recovery
   P.kick = damp(P.kick, 0, 7, dt); P.kickV = damp(P.kickV, 0, 14, dt); P.swayX = damp(P.swayX, 0, 8, dt); P.swayY = damp(P.swayY, 0, 8, dt);
   if (P.burstT <= 0 && P.rcl > 0) { const rr = Math.min(P.rcl, dt * (0.35 + P.rcl * 5)); P.pitch -= rr; P.rcl -= rr; }
-  P.shake = damp(P.shake, 0, 6, dt); P.vig = Math.max(0, P.vig - dt * 0.6); P.hitT = Math.max(0, P.hitT - dt);
+  P.shake = damp(P.shake, 0, 6, dt); P.vig = Math.max(0, P.vig - dt * 0.6); P.hitT = Math.max(0, P.hitT - dt); if (P.hitT <= 0) P.hitSh = false;
   if (P.flashT > 0) P.flashT -= dt;
   P.hits.forEach(h => h.t -= dt); P.hits = P.hits.filter(h => h.t > 0);
   // weapon switching / reload
@@ -8167,7 +8247,7 @@ function updatePlayer(dt) {
   if (P.reloading) { P.reloadT -= dt; if (P.reloadT <= 0) finishReloadStep(); }
   if (FL.on && G.phase === 'action' && !P.climb && !drone.alive) {
     const fk = floorKind[idx(clamp(cellC(P.x), 0, GW - 1), clamp(cellC(P.z), 0, GH - 1))], sw = stairInfo(P.x, P.z);
-    if (sw) { if (sw.role === 'b' && sw.k >= STAIR_N - 1) switchFloor(FL.cur + 1, { stairs: true, real: true }); else if (sw.role === 't' && sw.k === 0) switchFloor(FL.cur - 1, { stairs: true, real: true }); }
+    if (sw) { /* the player's body (0.34 m) can never reach the very ends of a run, so switch 0.7 m early; the surface is continuous across the switch */ if (sw.role === 'b' && sw.u >= sw.ln - 0.7 && FL.cur + 1 < (BPM.on ? BPM.nl || 99 : 2) && FL.store[FL.cur + 1]) switchFloor(FL.cur + 1, { stairs: true, real: true }); else if (sw.role === 't' && sw.u <= 0.7 && FL.cur > 0) switchFloor(FL.cur - 1, { stairs: true, real: true }); }
     if (fk === 9 && FL.cur >= 1 && P.fy < 0.4) dropThroughHole();
   }
   P.vaultMsgT = Math.max(0, (P.vaultMsgT || 0) - dt);
@@ -8438,7 +8518,7 @@ function updateHUD() {
   }
   const gt = P.op.nade || loadout.gad, nadeName = gt === 'frag' ? 'FRAG' : gt === 'smoke' ? 'SMOKE' : gt === 'gas' ? 'GAS' : gt === 'napalm' ? 'NAPALM' : 'FLASH';
   setHTML($('gadgets'), '<span><em>' + kn('c4') + '</em>C4 ' + P.charges + (P.placed.length ? ' <em>' + kn('det') + '</em>DET ' + P.placed.length : '') + '</span><span><em>' + kn('nade') + '</em>' + nadeName + ' ' + P.nades + '</span>' + (G.mode === 'duel' && P.op.dgad ? '<span><em>' + kn('dgad') + '</em>' + DGAD[P.op.dgad].name + ' ' + (P.dg || 0) + '</span>' : '') + (P.kits ? '<span><em>' + kn('kit') + '</em>KIT ' + P.kits + '</span>' : '') + (P.op.ability ? '<span><em>H</em>' + P.op.abName + (P.op.abN >= 99 ? '' : ' ' + P.ab) + '</span>' : '') + (OBJV.carrying ? '<span style="color:var(--accent)">INTEL</span>' : ''));
-  const hm = $('hitmark'); if (P.hitT > 0.1) { hm.className = 'show' + (P.hitHead ? ' head' : ''); } else hm.className = '';
+  const hm = $('hitmark'); if (P.hitT > 0.1) { hm.className = 'show' + (P.hitSh ? ' shield' : (P.hitHead ? ' head' : '')); } else hm.className = '';
   $('crosshair').style.opacity = (P.ads > 0.6 || drone.alive) ? 0 : 1;
   const low = P.alive ? clamp((0.6 - P.hp / P.maxHp) / 0.6, 0, 1) : 1, pulse = Math.sin(performance.now() * (0.004 + low * 0.006)) * 0.5 + 0.5;
   $('vig').style.opacity = clamp(P.vig + low * (0.7 + 0.3 * pulse), 0, 1); $('vig').style.setProperty('--tint', (low * (0.12 + 0.2 * pulse)).toFixed(3));
@@ -8539,6 +8619,7 @@ const WPN_CLASS = { r4c: 'Assault rifles', m4a4: 'Assault rifles', aug: 'Assault
   mp7: 'Submachine guns', uzi: 'Submachine guns', kriss: 'Submachine guns', mp5: 'Submachine guns', ump: 'Submachine guns', p90: 'Submachine guns',
   sb1: 'Shotguns', m870: 'Shotguns', m3k: 'Shotguns', spas: 'Shotguns', aa12: 'Shotguns', m249: 'Light machine guns', mg5: 'Light machine guns', negev: 'Light machine guns', gl: 'Launchers', msl: 'Launchers', tango: 'Sniper rifles', whisper: 'Sniper rifles', at4: 'Launchers',
   p12: 'Pistols', mini: 'Pistols', fiveseven: 'Pistols', usp: 'Pistols', g18: 'Pistols', deagle: 'Magnums', rev: 'Magnums' };
+Object.assign(WPN_CLASS, { rhino: WPN_CLASS.deagle || 'Pistols', ksg: 'Shotguns', vintorez: WPN_CLASS.sr25 || 'Battle rifles', bren: 'Light machine guns', carbine: 'Assault rifles' });
 const OPT_CAT = {
   'o-mode': { order: ['Tactical', 'Arena', 'Survival'], of: k => ({ breach: 'Tactical', defuse: 'Tactical', defend: 'Tactical', deathmatch: 'Arena', duel: 'Arena', zombies: 'Survival' })[k] || 'Other' },
   'o-op': { order: ['Tanks', 'Demi-tanks', 'Techy and control', 'Recon and mobility'], of: k => OPERATORS[k].cls },
@@ -8688,7 +8769,7 @@ function boot() {
   P.vm = null;
   $('deploy').addEventListener('click', () => { initAudio(); G.lockOK = !TC.on; G.drag = false; startRound(false); requestLock(); });
   initHelp(); kbRenderControls('');
-  ['fs-main', 'fs-pause'].forEach(id => { const b = $(id); if (b) b.addEventListener('click', toggleFullscreen); });
+  ['fs-main', 'fs-pause'].forEach(id => { const b = $(id); if (b) b.addEventListener('click', toggleFullscreen); }); fsSync();
   $('deploySkip').addEventListener('click', () => { initAudio(); G.lockOK = !TC.on; G.drag = false; startRound(true); requestLock(); });
   $('resume').addEventListener('click', () => { initAudio(); requestLock(); resumeGame(); });
   document.querySelectorAll('#tabs .tab').forEach(t => t.addEventListener('click', () => {
