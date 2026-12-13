@@ -692,7 +692,7 @@ kbd { font: 400 12px var(--f-mono); color: var(--accent); background: var(--pane
               <div><b style="color:#ff4a3a">DEF</b>Defender. Guards the objective. Holds the room and never leaves it.</div>
               <div><b style="color:#ff7a1a">RSH</b>Rusher. The only one that charges you. Flushes campers out.</div>
               <div><b style="color:#6dff9a">MRK</b>Marksman. Snipes from a fixed nest, never advances. A red laser warns you.</div>
-              <div><b style="color:#66b5ff">DSH</b>Dasher. Sprints between cover and peeks. Small, takes 38% less damage.</div>
+              <div><b style="color:#66b5ff">DSH</b>Dasher. Sprints between cover and peeks. Fast and fragile: takes full damage.</div>
             </div>
           </div>
         </div>
@@ -1007,6 +1007,8 @@ function buildMap() {
 
 const isSolidType = t => t >= T.HARD;
 function solidAt(cx, cz) { return !inb(cx, cz) || grid[idx(cx, cz)] >= T.HARD; }
+/* upper storeys have no floor where the building ends (T.OUT): that is empty air, so it must act as a wall for walking */
+const voidAt = (cx, cz) => BPM.on && inb(cx, cz) && grid[idx(cx, cz)] === T.OUT;
 const cellC = v => Math.floor(v / CELL);
 const cellCenter = c => (c + 0.5) * CELL;
 function roomAt(x, z) {
@@ -1019,7 +1021,7 @@ function roomAt(x, z) {
 function collides(x, z, r) {
   const x0 = cellC(x - r), x1 = cellC(x + r), z0 = cellC(z - r), z1 = cellC(z + r);
   for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
-    if (!solidAt(cx, cz)) continue;
+    if (!solidAt(cx, cz) && !voidAt(cx, cz)) continue;
     const nx = clamp(x, cx * CELL, (cx + 1) * CELL), nz = clamp(z, cz * CELL, (cz + 1) * CELL);
     const dx = x - nx, dz = z - nz;
     if (dx * dx + dz * dz < r * r) return true;
@@ -1032,8 +1034,8 @@ function collidesY(x, z, r, y) {
   if (BPM.on && FL.on) { const si = stairInfo(x, z); if (si && si.role === 'b' && si.h - y > 0.5) return true; }
   const x0 = cellC(x - r), x1 = cellC(x + r), z0 = cellC(z - r), z1 = cellC(z + r);
   for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
-    if (!solidAt(cx, cz)) continue;
-    const tp = topAt(cx, cz), cr = tp === CRATE_H; if (y > tp || (cr && y + 0.2 > tp)) continue;   // crates: a jump that nearly clears the top mantles it
+    const vd = voidAt(cx, cz); if (!vd && !solidAt(cx, cz)) continue;
+    const tp = vd ? 99 : topAt(cx, cz), cr = tp === CRATE_H; if (y > tp || (cr && y + 0.2 > tp)) continue;   // crates: a jump that nearly clears the top mantles it
     const ins = cr ? CELL * 0.03 : 0;
     const nx = clamp(x, cx * CELL + ins, (cx + 1) * CELL - ins), nz = clamp(z, cz * CELL + ins, (cz + 1) * CELL - ins);
     const dx = x - nx, dz = z - nz;
@@ -1082,6 +1084,7 @@ function castRay(ox, oy, oz, dx, dy, dz, maxD) {
         const y = oy + dy * t;
         const ht = ty === T.CRATE ? CRATE_H : WALL_H;
         if (y <= ht) { if (ty === T.BAR && holes.size && holeThru(cx, cz, ox, oy, oz, dx, dy, dz, t, nx, nz)) continue; return { t, cx, cz, nx, nz, type: ty, floor: false }; }
+        else if (dy < -1e-6) { const tt = t + (ht - y) / dy; if (tt <= Math.min(tmx, tmz) && tt <= lim) return { t: tt, cx, cz, nx: 0, nz: 0, ny: 1, type: ty, floor: false }; }   // a falling shot that enters above a crate or wall can still strike its top before leaving the cell
       }
     }
   }
@@ -1187,10 +1190,10 @@ function parseBPMAP(txt) {
 }
 function bpApplyHeights(lh, th) {   // level height and slab thickness from the map file (defaults 3.2 / 0.4)
   BPM.lh = lh; BPM.th = th; WALL_H = lh; STEP_H = WALL_H / STAIR_N;
-  GEO_WALL = new THREE.BoxGeometry(CELL, WALL_H, CELL); GEO_SILL = GEO_LINTEL = null;
+  GEO_WALL = new THREE.BoxGeometry(CELL, WALL_H, CELL); GEO_WALL.scale(1.0002, 1.0001, 1.0002); GEO_SILL = GEO_LINTEL = null;   // a hair oversize so coplanar faces never z-fight
 }
 function bpSetup(m) {
-  Object.assign(BPM, { on: true, w: m.w, h: m.h, nL: m.L.length, L: m.L, name: m.name, ox: (GW - m.w) >> 1, oz: (GH - m.h) >> 1, win: [], roofs: [], sites: [[], []], spawns: { A: [], B: [], F: [] } });
+  Object.assign(BPM, { _rs: null, on: true, w: m.w, h: m.h, nL: m.L.length, L: m.L, name: m.name, ox: (GW - m.w) >> 1, oz: (GH - m.h) >> 1, win: [], roofs: [], sites: [[], []], spawns: { A: [], B: [], F: [] } });
   const W = m.w, H = m.h, ox = BPM.ox, oz = BPM.oz;
   m.L.forEach((Lv, l) => { const ws = new Set(); BPM.roofs[l] = [];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const e = Lv.e[y * W + x], g = idx(ox + x, oz + y); if (e === 10 || e === 11 || (e >= 12 && e <= 16)) BPM.roofs[l].push({ cx: ox + x, cz: oz + y });
@@ -1302,7 +1305,7 @@ function drawRoadMarkings(g, S) {
    Renderer, textures, world meshes, particles, decals
    ============================================================ */
 const stageEl = document.getElementById('stage');
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
@@ -1587,7 +1590,7 @@ function makeMaterials() {
   };
   MAT.props = [0, 1, 2, 3, 4, 5].map(k => { const s = new THREE.MeshLambertMaterial({ map: texProp(k, false) }), t = new THREE.MeshLambertMaterial({ map: texProp(k, true) }); return [s, s, t, t, s, s]; });
 }
-let GEO_WALL = new THREE.BoxGeometry(CELL, WALL_H, CELL);
+let GEO_WALL = new THREE.BoxGeometry(CELL, WALL_H, CELL); GEO_WALL.scale(1.0002, 1.0001, 1.0002);
 const GEO_CRATE = new THREE.BoxGeometry(CELL * 0.94, CRATE_H - 0.01, CELL * 0.94);
 
 /* ---------- world ---------- */
@@ -2006,7 +2009,7 @@ const OPERATORS = [
   { id: 'dino', side: 'atk', cls: 'Tanks', ready: 1, name: 'Demo', desc: 'Flamethrower sidearm with 6 seconds of fuel and 6-8 m reach: burns defenders and melts windows and barricades.', stat: '110 HP // 6 s flamethrower // 3 C4 // 1 grenade', hp: 110, speed: 0.95, meleeMul: 1, charges: 3, droneT: 45, nadeN: 1, kit: { sec: 'flame' } },
   { id: 'echo', side: 'atk', cls: 'Techy and control', ready: 1, name: 'Echo', recon: true, desc: 'Smaller and faster. H sends a sonar pulse (2 charges): enemies within 30 m are outlined through walls for 2 s and are warned: "You have been spotted by Echo-Location".', stat: '100 HP // smaller, faster // 2 pulses', hp: 100, speed: 1.06, meleeMul: 1, charges: 3, droneT: 45, ability: 'echo', abN: 2, abName: 'SONAR', nimble: true, climb: true, small: true },
   { id: 'bumblebee', side: 'atk', cls: 'Techy and control', ready: 1, name: 'Hornet', desc: 'H releases one small fast bee that hunts the closest enemy. Everyone can see and hear it, and a bullet through it shoots it down. Look down and press H to inject the honey stim.', stat: '100 HP // 1 bee // 1 honey stim', hp: 100, speed: 1.04, meleeMul: 1, charges: 3, droneT: 45, ability: 'bee', abN: 1, nestN: 0, honeyN: 1, abName: 'BEE', nimble: true, climb: true },
-  { id: 'viper', side: 'atk', cls: 'Recon and mobility', ready: 1, launcher: 1, gasMul: 1.8, name: 'Viper', desc: 'Climber. Hold Space or forward against a wall to climb it, aim and shoot while hanging on, C to drop. The grenade key fires a gas impact launcher: 4 shells that burst on contact, with 80% more gas damage.', stat: '95 HP // climbs // gas launcher x4', hp: 95, speed: 1.03, meleeMul: 1, charges: 3, droneT: 45, climb: true, nade: 'gas', nadeN: 4, nimble: true },
+  { id: 'viper', side: 'atk', cls: 'Recon and mobility', ready: 1, launcher: 1, gasMul: 1.8, name: 'Viper', desc: 'Rappel gun. Aim at a window (up to 26 m, any floor) and press H: the line shoots out, you ride it up, the glass breaks and you vault in. 2 shots. On open maps you can still climb walls with Space. The grenade key fires a gas impact launcher: 4 shells that burst on contact, with 80% more gas damage.', stat: '95 HP // rappel gun x2 // gas launcher x4', hp: 95, speed: 1.03, meleeMul: 1, charges: 3, droneT: 45, climb: true, ability: 'rappel', abN: 2, abName: 'RAPPEL', nade: 'gas', nadeN: 4, nimble: true },
   { id: 'cybus', side: 'atk', cls: 'Techy and control', name: 'Cybus', desc: 'Hacks drones and cameras with a sidearm "rasberri pi" and takes them over. 3 hacks.', stat: '100 HP // hack // 3 ammo', hp: 100, speed: 1, meleeMul: 1, charges: 3, droneT: 45 },
   { id: 'lure', side: 'atk', cls: 'Tanks', name: 'Lure', desc: 'Two-shot melee and a 400 HP bullet shield he cannot shoot through. Can drop it for good.', stat: '110 HP // 400 HP shield', hp: 110, speed: 0.95, meleeMul: 2, charges: 3, droneT: 45 },
   { id: 'k9', side: 'atk', cls: 'Recon and mobility', name: 'K9', recon: true, desc: 'Quiet, small and fast. Proximity flashbang mines, high-damage melee, sonar pulse that shows ops within 10 m.', stat: '90 HP // quiet // mines + sonar', hp: 90, speed: 1.08, meleeMul: 2, charges: 3, droneT: 45, quiet: 0.6, small: true },
@@ -2285,6 +2288,8 @@ function curAmmo() { return P.ammo[P.weapons[P.cur]]; }
 const DUEL_OP = { id: 'recruit', name: 'Recruit', desc: 'Generic fighter used in duels.', stat: '100 HP', hp: 100, speed: 1, meleeMul: 1, charges: 2, droneT: 45, armor: 1 };
 function resetPlayer(spawn) {
   P.bleed = 0; P.sprHeat = 0; P.rcl = 0;
+  if (G.mode === 'mp' && Net.kind === 'pd') { const rl = mpRole(), cu = OPERATORS[loadout.op]; if (rl && (!cu || cu.side !== rl)) { const k = OPERATORS.findIndex(x => x.ready && x.side === rl && !Prog.lock('op', x.id)); if (k >= 0) loadout.op = k; } }   // an attacker can never be a defender operator and the other way round
+  if (P.rap && P.rap.line) scene.remove(P.rap.line); P.rap = null; P.vlt = null;
   P.op = G.mode === 'duel' ? DUEL_OP : OPERATORS[loadout.op]; P.tank = false;
   P.maxHp = P.op.hp; P.hp = P.maxHp; P.alive = true;
   P.x = cellCenter(spawn[0]); P.z = cellCenter(spawn[1]); P.yaw = 0; P.pitch = 0; P.vx = P.vz = 0;
@@ -2302,7 +2307,7 @@ function resetPlayer(spawn) {
 /* ---------- viewmodel ---------- */
 const vmFlash = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
 vmFlash.visible = false; let vmFlashT = 0;
-const magCap = d => Math.round(d.mag * (P.magMul || 1));
+const magCap = d => { const m = Math.round(d.mag * (P.magMul || 1)); return d.mag >= 40 ? Math.min(m, d.mag + 6) : m; };   // big drum/helical mags only gain a few rounds
 function setViewWeapon(instant) {
   Object.values(gunModels).forEach(m => m.group.visible = false);
   const gm = getGunModel(P.weapons[P.cur]); gm.group.visible = true; gm.muzzle.add(vmFlash); vmFlash.position.set(0, 0, -0.02);
@@ -2897,7 +2902,7 @@ function detonateNade(n) {
 
 function melee() {
   const md = MELEE_BY[loadout.melee] || MELEES[0], mul = P.op.meleeMul || 1;
-  if (P.meleeCool > 0 || P.switchT > 0 || P.climb || DA.mode) return;
+  if (P.meleeCool > 0 || P.switchT > 0 || P.climb || P.vlt || DA.mode) return;
   P.meleeCool = md.cool; P.meleeT = md.dur; P.meleeDur = md.dur; P.reloading = false; updateEyeBasis(); play2d('swing', md.stab ? .5 : .8);
   setTimeout(() => {
     if (!P.alive) return;
@@ -2942,7 +2947,7 @@ const ETYPES = {
               burst: [4, 7], pause: [0.25, 0.6], shotInt: 0.09, strafe: [-1, 1, 0, 1, -1], strafeT: [0.5, 1.2], strafeSpd: 2.1, adv: 4.5, back: 1.8, advSpd: 4.4, laser: false, gunLen: 0.7, tracer: 0xff5a3a, nade: 'flash' },
   marksman: { id: 'marksman', name: 'Marksman', tag: 'MRK', col: '#6dff9a', accent: 0x2fa85a, visor: 0x6dff9a, scale: 1, hp: 0.85, take: 1, dmg: 2.4, speed: 0.85, acc: 1.15, errBase: 0.01, errDist: 0.0006, sight: 70, hear: 0.9, react: 1.3,
               burst: [1, 1], pause: [1.5, 2.3], shotInt: 0.2, strafe: [0, 0, 0, 1, -1], strafeT: [1.2, 2.6], strafeSpd: 1.2, adv: 36, back: 13, advSpd: 2, laser: true, gunLen: 1.5, tracer: 0xb4ffd0, nade: null },
-  dasher:   { id: 'dasher', name: 'Dasher', tag: 'DSH', col: '#66b5ff', accent: 0x3a8dff, visor: 0x66b5ff, scale: 0.9, hp: 0.75, take: 1, dmg: 0.7, speed: 1.45, acc: 0.85, errBase: 0.05, errDist: 0.003, sight: 38, hear: 1.1, react: 0.8, shotgun: true,
+  dasher:   { id: 'dasher', name: 'Dasher', tag: 'DSH', col: '#66b5ff', accent: 0x3a8dff, visor: 0x66b5ff, scale: 1, hp: 0.75, take: 1, dmg: 0.7, speed: 1.45, acc: 0.85, errBase: 0.05, errDist: 0.003, sight: 38, hear: 1.1, react: 0.8, shotgun: true,
               burst: [1, 2], pause: [0.9, 1.7], shotInt: 0.6, strafe: [-1, 1, -1, 1, 0], strafeT: [0.3, 0.8], strafeSpd: 3.2, adv: 11, back: 3, advSpd: 3.4, laser: false, gunLen: 0.85, tracer: 0x8fd0ff, nade: null },
   shield:   { id: 'shield', name: 'Shield', tag: 'SHD', col: '#c8d2dc', accent: 0x8892a0, visor: 0x9ad0ff, scale: 1.05, hp: 1.2, take: 1, dmg: 0.9, speed: 0.78, acc: 0.9, errBase: 0.04, errDist: 0.0026, sight: 30, hear: 1, react: 1, shield: true,
               burst: [3, 4], pause: [0.5, 1.0], shotInt: 0.11, strafe: [0, 0, 0, 1, -1], strafeT: [1, 2], strafeSpd: 1.1, adv: 6, back: 1.5, advSpd: 2.2, laser: false, gunLen: 0.8, tracer: 0xc8e0ff, nade: null },
@@ -3863,7 +3868,7 @@ function setEnemyGlow(e, on) {
   const mat = e.sonar ? glowMats.sonar : glowMats.tag; e.glowMeshes.forEach(g => { g.material = mat; g.visible = on; });
 }
 function animateEnemy(e, dt) {
-  { const gl = !!(e.tagged && e.alive); if (gl !== !!e.glowOn || (gl && e.glowSn !== !!e.sonar)) { e.glowSn = !!e.sonar; setEnemyGlow(e, gl); } }
+  { const gl = !!(e.tagged && e.alive && !e.noGlow); if (gl !== !!e.glowOn || (gl && e.glowSn !== !!e.sonar)) { e.glowSn = !!e.sonar; setEnemyGlow(e, gl); } }
   if (e.zombie) return animateZombie(e, dt);
   const m = e.model, u = m.userData;
   if (!e.alive) return;
@@ -3901,6 +3906,8 @@ const ZTYPES = {
   runner: { id: 'runner', name: 'Runner', tag: 'RUN', col: '#e6f06a', scale: 0.95, hp: 42,  take: 1,   speed: 3.8, dmg: 9,  hear: 1, reach: 1.25, cd: 0.7 },
   alpha:  { id: 'alpha',  name: 'Alpha',  tag: 'ALP', col: '#d070ff', scale: 1.5,  hp: 900, take: 0.7, speed: 2.2, dmg: 34, hear: 1, reach: 1.9, cd: 1.2 },
   waif:   { id: 'waif',   name: 'Waif',   tag: 'WAF', col: '#7fe0d8', scale: 0.82, hp: 34,  take: 1,   speed: 3.1, dmg: 7,  hear: 1, reach: 1.15, cd: 0.6, climb: true },
+  spitter:{ id: 'spitter', name: 'Spitter', tag: 'SPT', col: '#8ee05a', skin: 0x7fae3a, scale: 0.95, hp: 60, take: 1, speed: 1.7, dmg: 11, hear: 1, reach: 1.3, cd: 1.0, spit: true },
+  wraith: { id: 'wraith', name: 'Wraith', tag: 'WRT', col: '#b9c8ff', skin: 0x9fb4e8, scale: 1.0, hp: 120, take: 1, speed: 2.9, dmg: 15, hear: 1, reach: 1.4, cd: 0.8, climb: true, wall: true },
   brute:  { id: 'brute',  name: 'Brute',  tag: 'BRT', col: '#e0605a', scale: 1.3,  hp: 280, take: 0.8, speed: 1.5, dmg: 30, hear: 1, reach: 1.6, cd: 1.4 }
 };
 const ZW = { armed: false, active: false, wave: 0, toSpawn: 0, spawnT: 0, inter: 0 };
@@ -3917,12 +3924,13 @@ const ZM = {
 function zb(w, h, d, mat, x, y, z, parent) { const m = new THREE.Mesh(boxGeo(w, h, d), mat); m.position.set(x, y, z); parent.add(m); return m; }
 function makeZombieModel(tp, i) {
   const g = new THREE.Group(), shirt = ZM.shirts[i % ZM.shirts.length];
+  const SK = tp.skin ? (ZM['sk' + tp.skin] || (ZM['sk' + tp.skin] = new THREE.MeshLambertMaterial({ color: tp.skin }))) : ZM.skin;
   const legL = new THREE.Group(), legR = new THREE.Group(); legL.position.set(-0.12, 0.9, 0); legR.position.set(0.12, 0.9, 0);
   zb(0.17, 0.88, 0.2, ZM.pants, 0, -0.44, 0, legL); zb(0.17, 0.88, 0.2, ZM.pants, 0, -0.44, 0, legR); g.add(legL); g.add(legR);
   zb(0.46, 0.62, 0.27, shirt, 0, 1.2, -0.04, g); zb(0.3, 0.2, 0.04, ZM.blood, 0.05, 1.2, -0.19, g);
-  zb(0.2, 0.22, 0.2, ZM.skin, 0, 1.62, -0.1, g); zb(0.14, 0.04, 0.02, ZM.eye, 0, 1.64, -0.21, g);
+  zb(0.2, 0.22, 0.2, SK, 0, 1.62, -0.1, g); zb(0.14, 0.04, 0.02, ZM.eye, 0, 1.64, -0.21, g);
   const armL = new THREE.Group(), armR = new THREE.Group(); armL.position.set(-0.29, 1.42, -0.04); armR.position.set(0.29, 1.42, -0.04);
-  zb(0.12, 0.58, 0.13, ZM.skin, 0, -0.29, 0, armL); zb(0.12, 0.58, 0.13, ZM.skin, 0, -0.29, 0, armR); g.add(armL); g.add(armR);
+  zb(0.12, 0.58, 0.13, SK, 0, -0.29, 0, armL); zb(0.12, 0.58, 0.13, SK, 0, -0.29, 0, armR); g.add(armL); g.add(armR);
   g.userData = { legL, legR, armL, armR, swing: 0 };
   g.scale.setScalar(tp.scale); enemyGroup.add(g); return g;
 }
@@ -4012,6 +4020,9 @@ function pickZSpawn() {
 }
 function chooseZType() {
   const w = ZW.wave, r = Math.random();
+  if (ZW.wraithNext) { ZW.wraithNext = false; return 'wraith'; }
+  if ((ZW.elevT || 0) > 3 && Math.random() < 0.55) return 'spitter';   // camping up high: acid spitters answer
+  if (w >= 3 && Math.random() < Math.min(0.04 + 0.02 * w, 0.13)) return 'spitter';
   const pBrute = w >= 3 ? Math.min(0.06 * (w - 2), 0.22) : 0, pRun = w >= 2 ? Math.min(0.1 + 0.04 * w, 0.38) : 0;
   const pWaif = w >= 2 ? Math.min(0.04 + 0.03 * w, 0.2) : 0;
   return r < pBrute ? 'brute' : r < pBrute + pRun ? 'runner' : r < pBrute + pRun + pWaif ? 'waif' : 'walker';
@@ -4029,8 +4040,8 @@ function spawnZombie(tid) {
 }
 const ALPHA_BUFFS = ['health', 'brood', 'speed', 'armed'];
 function spawnAlpha() {
-  const e = spawnZombie('alpha'), buff = ALPHA_BUFFS[Math.floor(Math.random() * ALPHA_BUFFS.length)];
-  e.alpha = true; e.buff = buff; e.tagged = true; e.tagT = Infinity; e.broodT = 6;
+  const e = spawnZombie('alpha'); e.model.traverse(o => { if (o.isMesh && o.material === ZM.skin) o.material = ZM.alpha || (ZM.alpha = new THREE.MeshLambertMaterial({ color: 0x9a6ad0 })); }); const buff = ALPHA_BUFFS[Math.floor(Math.random() * ALPHA_BUFFS.length)];
+  e.alpha = true; e.buff = buff; e.tagged = true; e.tagT = Infinity; e.broodT = 6; e.noGlow = true;   // marker only: the purple glow used to hide the whole body
   if (buff === 'health') { e.hp = e.maxHp = Math.round(e.maxHp * 2.4); }
   else if (buff === 'speed') { e.spdMul *= 1.7; }
   else if (buff === 'armed') { e.gun = true; e.gunT = 0.8; }
@@ -4050,7 +4061,8 @@ function cleanupBodies() {
   for (let i = enemies.length - 1; i >= 0; i--) { const e = enemies[i]; if (e.zombie && !e.alive && e.deadT > 5) { enemyGroup.remove(e.model); enemies.splice(i, 1); } }
 }
 function beginWave() {
-  ZW.wave++; ZW.toSpawn = 6 + ZW.wave * 3; ZW.spawnT = 1;
+  ZW.wave++; ZW.toSpawn = 6 + ZW.wave * 3; ZW.spawnT = 1; ZW.elevT = 0;
+  if (ZW.wave % 2 === 0) { ZW.toSpawn++; ZW.wraithNext = true; feed('A wraith is coming. It climbs walls.'); }
   if (ZW.wave % 3 === 0) setNight(true, 'Wave ' + ZW.wave + '. The lights are out'); else if (G.night) setNight(false, 'Dawn. Lights are back');
   showBanner('WAVE ' + ZW.wave, ZW.wave === 1 ? 'Hold the vault' : 'They keep coming'); play2d('beep2', .7);
   if (ZW.wave % 10 === 0) spawnAlpha();
@@ -4106,7 +4118,8 @@ function updateZombie(e, dt) {
   if (G.phase !== 'action' || !P.alive) return;
   if (e.flashT > 0) { e.flashT -= dt; e.yaw += Math.sin(e.t * 3 + e.id) * dt * 1.5; return; }
   const u = e.model.userData; if (u.swing > 0) u.swing -= dt;
-  const elev = (P.fy || 0) > 0.7 && !e.tp.climb;   // up on a crate or ledge: the horde loses you and piles up where you climbed
+  if (ZW._f !== PERF.n) { ZW._f = PERF.n; if ((P.fy || 0) > 0.7 && Math.abs(P.vy || 0) < 1) ZW.elevT = (ZW.elevT || 0) + dt; else if ((P.fy || 0) <= 0.7) ZW.elevT = 0; }
+  const elev = (ZW.elevT || 0) > 0.6 && !e.tp.climb;   // parked up on a crate or ledge for a moment (not just jumping): the horde piles up below, spitters and wraiths come for you
   if (!((P.fy || 0) > 0.7)) ZW.pile = { x: P.x, z: P.z };
   const tx = elev && ZW.pile ? ZW.pile.x : P.x, tz = elev && ZW.pile ? ZW.pile.z : P.z;
   const dx = tx - e.x, dz = tz - e.z, dp = Math.hypot(dx, dz), want = Math.atan2(-dx, -dz);
@@ -4117,6 +4130,17 @@ function updateZombie(e, dt) {
   if (e.tp.climb && dp > 1.1) {   // waifs scramble straight over crates, barricades and soft walls
     const sp = e.tp.speed * e.spdMul * (e.stagger > 0 ? 0.3 : 1), nx = e.x + dx / dp * sp * dt, nz = e.z + dz / dp * sp * dt, cxn = cellC(nx), czn = cellC(nz), tt = inb(cxn, czn) ? grid[idx(cxn, czn)] : T.HARD;
     if (tt === T.CRATE || tt === T.BAR || tt === T.SOFT) { e.cl = true; e.x = e.x + dx / dp * sp * 0.55 * dt; e.z = e.z + dz / dp * sp * 0.55 * dt; e.yaw = want; e.moveSpd = sp * 0.55; return; }
+  }
+  if (e.tp.wall && dp > 1.1) {   // wraiths drift straight through and over walls
+    const sp = e.tp.speed * e.spdMul * (e.stagger > 0 ? 0.3 : 1), nx = e.x + dx / dp * sp * dt, nz = e.z + dz / dp * sp * dt, cxn = cellC(nx), czn = cellC(nz);
+    const inW = inb(cxn, czn) && solidAt(cxn, czn) && grid[idx(cxn, czn)] !== T.CRATE, f = inW ? 0.6 : 1;
+    e.x += dx / dp * sp * f * dt; e.z += dz / dp * sp * f * dt; e.cl = inW; e.yaw = want; e.moveSpd = sp * f; return;
+  }
+  if (e.tp.spit && dp < 24 && dp > 3 && P.alive && hasLOS(e.x, 1.3, e.z, P.x, 1.3, P.z)) {   // acid spit reaches anyone perched out of reach
+    turnTo(e, want, 8, dt); e.gunT = (e.gunT === undefined ? 1 : e.gunT) - dt;
+    if (dp > 11) { moveEnemy(e, -Math.sin(e.yaw) * e.tp.speed * dt * 0.6, -Math.cos(e.yaw) * e.tp.speed * dt * 0.6); e.moveSpd = e.tp.speed * 0.6; }
+    if (e.gunT <= 0) { e.gunT = rnd(1.5, 2.2); u.swing = 0.3; addTracer(e.x, 1.4 * e.tp.scale, e.z, P.x, 1.2, P.z, 0x9cff3a); playAt('enemy', e.x, 1.4, e.z, 0.6); if (Math.random() < 0.8) hurtPlayer(e.dmg * 1.1, e.x, e.z); }
+    return;
   }
   if (e.gun && !elev && dp > 3 && dp < 26 && hasLOS(e.x, 1.4, e.z, P.x, 1.4, P.z)) {
     turnTo(e, want, 8, dt); e.gunT -= dt; if (e.gunT <= 0) { e.gunT = e.alpha ? 0.3 : rnd(0.55, 0.9); zombieShoot(e); }
@@ -4394,9 +4418,50 @@ function spawnBee(x, y, z, dx, dz, life) {
   scene.add(b.m); bees.push(b); return b;
 }
 function specterPulseNet() { if (typeof mpPulse === 'function') mpPulse(); }
+function rappelFire() {
+  if (!BPM.on || !FL.on) { toast('Rappel needs a multi-floor map'); P.abCool = 0.5; return; }
+  if (P.rap || P.vlt || P.climb || P.wc || P.stair || drone.alive) return;
+  if (P.ab <= 0) { toast('Rappel gun is empty'); return; }
+  const cp = Math.cos(P.pitch), dx = -Math.sin(P.yaw) * cp, dy = Math.sin(P.pitch), dz = -Math.cos(P.yaw) * cp;
+  const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z; let hit = null, wallHit = false;
+  for (let t = 0.6; t <= 26; t += 0.2) {
+    const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t; if (y < 0.2 && FL.cur === 0) break;
+    const lo = Math.floor(y / WALL_H), tl = FL.cur + lo; if (tl < 0 || tl >= BPM.nL) { if (y > 0) break; continue; }
+    const cx = cellC(x), cz = cellC(z); if (!inb(cx, cz)) continue;
+    const j = (cz - BPM.oz) * BPM.w + (cx - BPM.ox); if (cx < BPM.ox || cz < BPM.oz || cx >= BPM.ox + BPM.w || cz >= BPM.oz + BPM.h) continue;
+    const Lv = BPM.L[tl], tt = Lv.t[j]; if (tt === 0 || tt === 1) continue;
+    const yl = y - lo * WALL_H;
+    if (Lv.e[j] === 1 && yl > 0.7 && yl < 2.6 && tt === 2) hit = { tl, lo, cx, cz, t, ax: Math.abs(dx) >= Math.abs(dz) }; else wallHit = true;
+    break;
+  }
+  if (!hit) { toast(wallHit ? 'That is not a window' : 'No window in range'); P.abCool = 0.5; return; }
+  const sx = hit.ax ? Math.sign(dx) : 0, sz = hit.ax ? 0 : Math.sign(dz), lx = hit.cx + sx, lz = hit.cz + sz, ex = hit.cx - sx, ez = hit.cz - sz;
+  const lj = (lz - BPM.oz) * BPM.w + (lx - BPM.ox), Lt = BPM.L[hit.tl];
+  if (lx < BPM.ox || lz < BPM.oz || lx >= BPM.ox + BPM.w || lz >= BPM.oz + BPM.h || Lt.t[lj] !== 1 || Lt.e[lj] === 6 || Lt.e[lj] === 7 || Lt.e[lj] === 2) { toast('Nowhere to land behind that window'); P.abCool = 0.5; return; }
+  const dist = Math.hypot(cellCenter(ex) - P.x, cellCenter(ez) - P.z, (hit.lo * WALL_H + 1) - P.fy);
+  P.ab--; P.abCool = 1.0;
+  P.rap = { t: 0, dur: clamp(dist / 6.5, 0.9, 4), x0: P.x, z0: P.z, fy0: P.fy, x1: cellCenter(ex) + sx * 0.55, z1: cellCenter(ez) + sz * 0.55, fy1: hit.lo * WALL_H + 1.0, tl: hit.tl, wi: idx(hit.cx, hit.cz), lx: cellCenter(lx), lz: cellCenter(lz), ax: cellCenter(hit.cx), az: cellCenter(hit.cz), ay: hit.lo * WALL_H + 1.7 };
+  mouse.l = mouse.r = false; play2d('click', .8); play2d('swing', .6); noiseEvent(P.x, P.z, 16, 'step'); toast('Rappel line fired');
+}
+function rappelStep(dt) {
+  const c = P.rap; c.t += dt; const k = Math.min(1, c.t / c.dur), e = k * k * (3 - 2 * k);
+  P.x = lerp(c.x0, c.x1, e); P.z = lerp(c.z0, c.z1, e); P.fy = lerp(c.fy0, c.fy1, e); P.vx = P.vz = P.vy = 0; P.ads = 0;
+  if (!c.line) { c.line = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1, 5), new THREE.MeshBasicMaterial({ color: 0xe8e8e8 })); scene.add(c.line); }
+  const ax = c.ax, ay = c.ay, az = c.az, px = P.x, py = P.fy + 1.4, pz = P.z, len = Math.hypot(ax - px, ay - py, az - pz) || 1;
+  c.line.position.set((ax + px) / 2, (ay + py) / 2, (az + pz) / 2); c.line.scale.set(1, len, 1); c.line.lookAt(ax, ay, az); c.line.rotateX(Math.PI / 2);
+  if (Math.floor(c.t * 6) !== Math.floor((c.t - dt) * 6)) play2d('click', .2);
+  if (k >= 1) {
+    scene.remove(c.line); P.rap = null;
+    if (c.tl !== FL.cur) switchFloor(c.tl, { real: true, silent: true });
+    try { breakGlass(c.wi); } catch (er) { }
+    noiseEvent(P.x, P.z, 28, 'wall');
+    P.vlt = { t: 0, dur: 0.85, x0: P.x, z0: P.z, x1: c.lx, z1: c.lz, fy0: P.fy }; mouse.l = mouse.r = false; play2d('swing', .8);
+  }
+}
 function useAbility() {
   const ab = P.op.ability; if (!ab || P.abCool > 0 || !P.alive) return;
   if (ops2Ability(ab)) return;
+  if (ab === 'rappel') { rappelFire(); return; }
   if (ab === 'bee') {
     updateEyeBasis();
     if (P.pitch < -0.5 && P.honey > 0) { P.honey--; P.healT = 4; P.boostT = 7; P.abCool = 1; play2d('reload2', .7); toast('Honey stim injected'); flashScreen(0.18); return; }
@@ -5521,7 +5586,7 @@ function applySupplies() {
   }
   { const am = ammoFx(); if (am.name) used.push(am.name); const sx = shellOf(); if (sx) used.push(sx.name + ' (shotguns)'); }
   P.kits = Math.min(2, inv.medkit || 0); if (P.kits) used.push(P.kits + ' medkit' + (P.kits > 1 ? 's' : ''));
-  P.weapons.forEach(id => { const d = WEAPONS[id]; P.ammo[id].mag = Math.round(d.mag * P.magMul); if (P.magMul > 1) P.ammo[id].res = Math.round(d.res * 1.2); });
+  P.weapons.forEach(id => { const d = WEAPONS[id]; P.ammo[id].mag = magCap(d); if (P.magMul > 1) P.ammo[id].res = Math.round(d.res * 1.2); });
   if (used.length) { saveData(); P.packed = used.join(', '); } else P.packed = '';
 }
 function useMedkit() {
@@ -5823,7 +5888,7 @@ function stairInfo(x, z) {
   const r = RUNS[m.run], L = r.len || STAIR_L;
   const u = r.ax === 'x' ? (x - (r.sg > 0 ? r.cx0 * CELL : (r.cx0 + 1) * CELL)) * r.sg : (z - (r.sg > 0 ? r.cz0 * CELL : (r.cz0 + 1) * CELL)) * r.sg;
   const p = clamp(u / (L * CELL), 0, 0.9999), k = Math.floor(p * STAIR_N);
-  return { run: m.run, p, k, h: (k + 1) * STEP_H, u, ln: L * CELL, role: m.role || (FL.cur === 0 ? 'b' : 't') };
+  return { run: m.run, p, k, h: BPM.on ? p * WALL_H : (k + 1) * STEP_H, u, ln: L * CELL, role: m.role || (FL.cur === 0 ? 'b' : 't') };
 }
 const BOARDS = [[17, 12], [18, 12], [17, 13], [18, 13], [10, 11], [10, 12], [9, 18], [10, 18], [16, 6], [17, 6], [25, 6], [25, 18], [18, 18], [19, 18], [24, 12], [25, 12]];
 const BOARD_HP = 140;
@@ -5989,6 +6054,20 @@ function holeNear() {
   for (const b of BOARDS) { if (FL.store[1].floorKind[idx(b[0], b[1])] !== 9) continue; if (Math.hypot(P.x - cellCenter(b[0]), P.z - cellCenter(b[1])) < 1.7) return b; }
   return null;
 }
+/* window vault: hop through a window with a crouched hitbox, so nobody can clip through the frame */
+function tryWindowVault() {
+  if (!BPM.on || !FL.on || P.vlt || P.climb || P.wc || P.stair || P.fy > 0.4 || P.noclip) return false;
+  const ws = BPM.win[FL.cur]; if (!ws || !ws.size) return false;
+  const fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw), ax = Math.abs(fx) >= Math.abs(fz), sx = ax ? Math.sign(fx) : 0, sz = ax ? 0 : Math.sign(fz);
+  const cx = cellC(P.x) + sx, cz = cellC(P.z) + sz; if (!inb(cx, cz) || !ws.has(idx(cx, cz)) || !solidAt(cx, cz)) return false;
+  const edge = ax ? (sx > 0 ? cx * CELL - P.x : P.x - (cx + 1) * CELL) : (sz > 0 ? cz * CELL - P.z : P.z - (cz + 1) * CELL);
+  if (edge > 1.1) return false;   // too far from the sill
+  const lx = cx + sx, lz = cz + sz;
+  if (!inb(lx, lz) || solidAt(lx, lz) || voidAt(lx, lz) || grid[idx(lx, lz)] !== T.FLOOR || floorKind[idx(lx, lz)] === 9 || floorKind[idx(lx, lz)] === 7) { if (!(P.vaultMsgT > 0)) { P.vaultMsgT = 1.5; toast('Nowhere to land on the other side'); } return false; }
+  if (Object.values(Net.players || {}).some(q => q.e && q.e.alive && enemies.includes(q.e) && Math.hypot(q.e.x - cellCenter(lx), q.e.z - cellCenter(lz)) < 0.9)) { toast('Someone is in the way'); return false; }
+  P.vlt = { t: 0, dur: 0.7, x0: P.x, z0: P.z, x1: cellCenter(lx), z1: cellCenter(lz) };
+  mouse.l = mouse.r = false; play2d('swing', .8); noiseEvent(P.x, P.z, 24, 'step'); return true;
+}
 function tryVaultUp() {
   const b = holeNear(); if (!b) return false;
   if (!P.op.nimble) { if (!(P.vaultMsgT > 0)) { P.vaultMsgT = 2.5; toast('Too bulky to climb up. Take the stairs'); } return false; }
@@ -6125,6 +6204,14 @@ function buildStairMeshes(group) {
     const len = (r.len || STAIR_L) * CELL / STAIR_N;
     const x0 = r.ax === 'x' ? (r.sg > 0 ? r.cx0 * CELL : (r.cx0 + 1) * CELL) : (r.cx0 + 0.5) * CELL;
     const z0 = r.ax === 'z' ? (r.sg > 0 ? r.cz0 * CELL : (r.cz0 + 1) * CELL) : (r.cz0 + 0.5) * CELL;
+    if (BPM.on) {   // one smooth ramp (a wedge with a sloped top) instead of boxy steps
+      const Lw = (r.len || STAIR_L) * CELL, Wd = CELL - 0.03, sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(Lw, 0); sh.lineTo(Lw, WALL_H); sh.lineTo(0, 0);
+      const pg = new THREE.ExtrudeGeometry(sh, { depth: Wd, bevelEnabled: false }); pg.translate(0, 0, -Wd / 2);
+      const grp = new THREE.Group(); grp.position.set(x0, 0, z0); grp.rotation.y = th;
+      const wedge = new THREE.Mesh(pg, ms); wedge.castShadow = wedge.receiveShadow = true; grp.add(wedge);
+      const Ls = Math.hypot(Lw, WALL_H), slab = new THREE.Mesh(new THREE.BoxGeometry(Ls, 0.05, Wd + 0.01), mats); slab.position.set(Lw / 2, WALL_H / 2 + 0.02, 0); slab.rotation.z = Math.atan2(WALL_H, Lw); slab.receiveShadow = true; grp.add(slab);
+      group.add(grp); return;
+    }
     for (let k = 0; k < STAIR_N; k++) {
       const h = (k + 1) * STEP_H, u = (k + 0.5) * len;
       const m = new THREE.Mesh(new THREE.BoxGeometry(len, h, CELL - 0.03 - k * 0.002), mats);
@@ -7041,7 +7128,7 @@ function slabGeo(h, y0) {   // a wall slice whose brick texture continues the wa
   try { const uv = g.attributes && g.attributes.uv; if (uv) for (let n = 0; n < uv.count; n++) uv.setY(n, (y0 + uv.getY(n) * h) / WALL_H); } catch (e) { /* ignore */ }
   return g;
 }
-function mkSillGeos() { if (!GEO_SILL) { GEO_SILL = slabGeo(CRATE_H, 0); GEO_LINTEL = slabGeo(0.85, WALL_H - 0.85); } }
+function mkSillGeos() { if (!GEO_SILL) { GEO_SILL = slabGeo(CRATE_H, 0); GEO_LINTEL = slabGeo(0.85, WALL_H - 0.85); GEO_SILL.scale(1.0002, 1, 1.0002); GEO_LINTEL.scale(1.0002, 1, 1.0002); } }
 const sillMats = () => [MAT.hard, MAT.hard, MAT.cap, MAT.cap, MAT.hard, MAT.hard];
 function glassCell(i) { const gl = GLASSF[FLOOR_LAYER]; return !!gl && gl.cells.has(i) && grid[i] === T.HARD; }
 /* a window on the other storey (seen from the street, or from the stairs) */
@@ -7552,7 +7639,7 @@ function onMsg(m) {
       if (!p.e) break; const e = p.e;
       if (m.o !== undefined && e.lookI !== m.o) { if (e.lookI === undefined && !netAlly(m.f) && OPERATORS[m.o]) feed(p.name + ' is playing ' + OPERATORS[m.o].name, false, escName(p.name) + ' is playing ' + opNameHtml(m.o)); try { applyOpLook(e, m.o); } catch (er) { } }
       e.tx = m.x; e.tz = m.z; e.tyaw = m.ya; e.tfy = m.y || 0; e.netSpd = m.mv || 0; e.tln = m.ln || 0; e.shUp = m.sh === 2; netShieldVis(e, m.sh | 0);
-      { const pk = m.pk | 0; e.tpt = m.pt || 0; e.onSt = !!(pk & 32); e.afy = m.y || 0; e.lvR = p.lv; e.stance = pk & 3; e.adsN = (pk & 4) ? 1 : 0; e.sprN = (pk & 16) ? 1 : 0; if ((pk & 8) && !(e.rlN > 0)) e.rlN = 2.2; if (!(pk & 8)) e.rlN = 0; e.drS = m.dr | 0; if (e.drS) { e.dp = [m.dx, m.dy, m.dz, m.dw, m.df]; } }
+      { const pk = m.pk | 0; e.tpt = m.pt || 0; e.onSt = !!(pk & 32); e.afy = m.y || 0; e.lvR = p.lv; e.stance = pk & 3; e.snN = (pk & 64) ? 1 : 0; e.adsN = (pk & 4) ? 1 : 0; e.sprN = (pk & 16) ? 1 : 0; if ((pk & 8) && !(e.rlN > 0)) e.rlN = 2.2; if (!(pk & 8)) e.rlN = 0; e.drS = m.dr | 0; if (e.drS) { e.dp = [m.dx, m.dy, m.dz, m.dw, m.df]; } }
       if (!e.seen || oldL !== p.lv) { e.seen = true; e.x = m.x; e.z = m.z; e.yaw = m.ya; e.fy = m.y || 0; }
       if (m.a && !e.alive) { e.alive = true; e.x = m.x; e.z = m.z; e.yaw = m.ya; e.hp = 100; e.deadT = 0; e.model.rotation.x = 0; e.model.position.y = 0; }
       else if (!m.a && e.alive) { e.alive = false; e.deadT = 0; }
@@ -7864,7 +7951,7 @@ function mpFrame(dt) {
   try { fpShieldUpdate(); } catch (er) { }
   { const st = Net.stL || (Net.stL = {}), mvN = P.speedNow || 0, dy = Math.abs(angDiff(P.yaw, st.yw === undefined ? P.yaw : st.yw)), busy = mvN > 0.2 || dy > 0.01 || P.ads > 0.1 || P.reloading || drone.out || Math.abs(P.lean || 0) > 0.02;
     const gap = busy ? 33 : (now - (st.full || 0) > 1400 ? 0 : 350);
-    const pk = (P.stance | 0) | (P.ads > 0.5 ? 4 : 0) | (P.reloading ? 8 : 0) | (P.sprint && mvN > 3 ? 16 : 0) | (P.stair ? 32 : 0), dr = drone.out ? (drone.alive ? 2 : 1) : 0;
+    const pk = (P.vlt ? 3 : (P.stance | 0)) | (P.ads > 0.5 ? 4 : 0) | (P.reloading ? 8 : 0) | (P.sprint && mvN > 3 ? 16 : 0) | (P.stair ? 32 : 0) | ((P.ads > 0.5 && P.alive && (((curDef() || {}).kind) === 'sniper' || ((curDef() || {}).kind) === 'dmr')) ? 64 : 0), dr = drone.out ? (drone.alive ? 2 : 1) : 0;
     if (now - Net.sendT >= gap && (gap > 0 || now - Net.sendT > 66)) {
       Net.sendT = now; const full = now - (st.full || 0) > 1400; if (full) st.full = now;
       const v = { l: FL.cur, hp: Math.round(P.hp), x: +(P.cx || P.x).toFixed(2), z: +(P.cz || P.z).toFixed(2), ln: +(P.lean || 0).toFixed(2), sh: O2.shield ? (O2.shield.up ? 2 : 1) : 0, y: +(P.fy || 0).toFixed(2), ya: +P.yaw.toFixed(3), mv: +Math.min(6, mvN).toFixed(1), a: P.alive ? 1 : 0, o: loadout.op, pk: pk, dr: dr, pt: +P.pitch.toFixed(2) };
@@ -8153,7 +8240,7 @@ function wallClimbStep(dt, pilot) {
   const up = !pilot && (keys.Space || keys.KeyW), down = !pilot && !up && (keys.KeyC || keys.KeyS || keys.ControlLeft);
   if (up) P.fy += 1.7 * dt; else if (down) P.fy -= 2.4 * dt;
   if (up || down) { c.t += dt; if (c.t > 0.5) { c.t = 0; play2d('step', .14); noiseEvent(P.x, P.z, 8, 'step'); } }
-  const top = WALL_H - 0.1, mantle = !pilot && (keys.ShiftLeft || keys.ShiftRight);
+  const top = WALL_H - 0.1, mantle = !pilot && !BPM.on && (keys.ShiftLeft || keys.ShiftRight);   // walking along wall tops let you leave the map: windows are for vaulting
   if (P.fy > top) P.fy = top;
   setHint(kn('fwd') + ' CLIMB  //  ' + kn('crouch') + ' DOWN  //  ' + kn('sprint') + ' STEP ONTO THE WALL  //  SHOOT FREELY');
   if (P.fy <= 0.02) { P.fy = 0; P.wc = null; P.climbCool = 0.35; return; }
@@ -8198,12 +8285,18 @@ function updatePlayer(dt) {
     else P.fy = Math.sin(Math.PI * k) * (WALL_H + 0.4);
     if (c.up && !c.sw && k >= 0.5) { c.sw = true; switchFloor(FL.cur + 1, {}); }
     if (k >= 1) { P.climb = null; P.fy = 0; P.climbCool = c.up ? 0.5 : (c.over ? 0.8 : 2.5); }
+  } else if (P.rap) {
+    rappelStep(dt);
+  } else if (P.vlt) {
+    const c = P.vlt; c.t += dt; const k = Math.min(1, c.t / c.dur), e = k * k * (3 - 2 * k);
+    P.x = lerp(c.x0, c.x1, e); P.z = lerp(c.z0, c.z1, e); P.vx = P.vz = 0; P.vy = 0; P.fy = (c.fy0 || 0) * (1 - e); P.ads = 0; P.vltDip = 0.62 * Math.sin(Math.PI * k);
+    if (k >= 1) { P.vlt = null; P.vltDip = 0; P.vaultCool = 0.4; noiseEvent(P.x, P.z, 14, 'step'); play2d('land', .3); }
   } else if (P.wc) {
     wallClimbStep(dt, pilot);
   } else {
     if (keys.Space && !pilot && !frz && P.vy === 0 && !P.jumpHeld && !P.stair) {
       P.jumpHeld = true;
-      if ((P.fy > 0.3 || !tryVaultUp()) && !(P.op.climb && P.climbCool <= 0 && P.fy < 0.3 && tryClimb(fx, fz))) { P.vy = 6.8; noiseEvent(P.x, P.z, 18, 'step'); play2d('click', .3); }
+      if (tryWindowVault()) { } else if ((P.fy > 0.3 || !tryVaultUp()) && !(P.op.climb && !(BPM.on && P.op.side === 'atk') && P.climbCool <= 0 && P.fy < 0.3 && tryClimb(fx, fz))) { P.vy = 6.8; noiseEvent(P.x, P.z, 18, 'step'); play2d('click', .3); }
     }
     if (!keys.Space) P.jumpHeld = false;
     const ghostF = drone.alive && FL.cur !== drone.home; if (!ghostF) P.fyKeep = P.fy;
@@ -8217,6 +8310,18 @@ function updatePlayer(dt) {
     if (sg !== null && P.vy <= 0 && P.fy - sg < 0.42 && fy0 - sg < 0.62 && sg - fy0 < 0.5) { P.fy = sg; P.vy = 0; if (Math.abs(fy0 - sg) < 0.7) P.lag += fy0 - sg; }
     else if (P.fy <= groundE) { if (P.vy < -5) { play2d('land', Math.min(1, -P.vy / 9) * .6); noiseEvent(P.x, P.z, clamp(-P.vy * 3.6, 14, 42), 'step'); }
       if (P.vy < -5 && ground === 0) P.shake = Math.min(1, P.shake + 0.1); P.fy = groundE; P.vy = 0; }
+  }
+  if (BPM.on && !P.noclip && !P.climb && !P.vlt && !P.rap && P.alive) {   // safety net: never inside a wall, on a wall top, in empty air or outside the grid (e.g. after dropping through a hole)
+    const qx = cellC(P.x), qz = cellC(P.z), bad = !inb(qx, qz) || voidAt(qx, qz) || (solidAt(qx, qz) && grid[idx(qx, qz)] !== T.CRATE);
+    if (bad) {
+      let best = null; const bx = clamp(qx, 0, GW - 1), bz = clamp(qz, 0, GH - 1);
+      for (let R = 0; R <= 8 && !best; R++) for (let dz = -R; dz <= R && !best; dz++) for (let dx = -R; dx <= R; dx++) { if (Math.max(Math.abs(dx), Math.abs(dz)) !== R) continue; const cx = bx + dx, cz = bz + dz; if (inb(cx, cz) && grid[idx(cx, cz)] === T.FLOOR && floorKind[idx(cx, cz)] !== 9 && floorKind[idx(cx, cz)] !== 7) { best = [cx, cz]; break; } }
+      if (best) { P.x = P.cx = cellCenter(best[0]); P.z = P.cz = cellCenter(best[1]); P.fy = 0; P.vy = 0; P.wc = null; }
+    }
+  }
+  if (BPM.on && !P.noclip && !P.climb && !P.vlt && !P.rap && !P.stair && P.fy > 0.3 && !stairInfo(P.x, P.z)) {   // never poke your head through the slab above
+    const qx = cellC(P.x), qz = cellC(P.z), up = BPM.L[FL.cur + 1], j = (qz - BPM.oz) * BPM.w + (qx - BPM.ox); if (!BPM._rs) BPM._rs = BPM.roofs.map(a => new Set(a.map(c => idx(c.cx, c.cz))));
+    if ((up && up.t[j] !== 0) || (BPM._rs[FL.cur] && BPM._rs[FL.cur].has(idx(qx, qz)))) { const gT = topAt(qx, qz), lim = Math.max(WALL_H - BPM.th - 1.95, (gT === CRATE_H ? CRATE_H : 0) + 0.05); if (P.fy > lim) { P.fy = lim; if (P.vy > 0) P.vy = 0; } }
   }
   P.speedNow = Math.hypot(P.vx, P.vz);
   P.bobT += P.speedNow * dt * 2.1;
@@ -8233,7 +8338,7 @@ function updatePlayer(dt) {
   for (let i = 0; i < 6 && collides(P.x + rx * off, P.z + rz * off, 0.16); i++) { off *= 0.6; P.lean *= 0.7; }
   P.cx = P.x + rx * off; P.cz = P.z + rz * off;
   if (drone.alive && FL.cur !== drone.home) { P.fy = P.fyKeep || 0; P.vy = 0; P.lag = 0; }
-  P.y = lerp(1.65, 1.05, P.crouch) - (P.lowE || 0) + P.fy + (P.lag || 0);
+  P.y = lerp(1.65, 1.05, P.crouch) - (P.lowE || 0) - (P.vltDip || 0) + P.fy + (P.lag || 0);
   // ads
   P.ads = damp(P.ads, ((mouse.r || P.aimLatch) && !pilot && !P.sprint && P.switchT <= 0 && !P.reloading && !DA.mode) ? 1 : 0, 16, dt);
   // recoil recovery
@@ -8254,7 +8359,7 @@ function updatePlayer(dt) {
   // fire
   if (!mouse.l) P.trigPrev = false;
   const mode = d.modes[P.modeIdx[d.id]];
-  if (mouse.l && !P.climb && !pilot && (mode === 'AUTO' || !P.trigPrev)) tryFire();
+  if (mouse.l && !P.climb && !P.vlt && !pilot && (mode === 'AUTO' || !P.trigPrev)) tryFire();
   // blocked-by-wall hint + objective
   if (G.phase === 'action') {
     const near = breakableNear(P.x, P.z, 2.4).length > 0;
@@ -8338,7 +8443,7 @@ function drawMarkers() {
     const sx = (_pv.x * 0.5 + 0.5) * w, sy = (-_pv.y * 0.5 + 0.5) * h, s = clamp(16 - dist * 0.25, 8, 15);
     // outline of the whole body, visible through walls
     _pv2.set(e.x, e.h, e.z); _pv2.project(camera); _pv3.set(e.x, 0, e.z); _pv3.project(camera);
-    if (_pv2.z < 1 && _pv3.z < 1) { const ty = (-_pv2.y * 0.5 + 0.5) * h, fy = (-_pv3.y * 0.5 + 0.5) * h, bh = Math.abs(fy - ty), bw = bh * 0.34; if (bh > 4) drawSilhouette(mkx, sx, ty, bh, e.sonar ? '#7cc4ff' : e.tp.col, clamp(e.tagT / 2, 0.45, 1), e.sonar); }
+    if (_pv2.z < 1 && _pv3.z < 1 && !e.noGlow) { const ty = (-_pv2.y * 0.5 + 0.5) * h, fy = (-_pv3.y * 0.5 + 0.5) * h, bh = Math.abs(fy - ty), bw = bh * 0.34; if (bh > 4) drawSilhouette(mkx, sx, ty, bh, e.sonar ? '#7cc4ff' : e.tp.col, clamp(e.tagT / 2, 0.45, 1), e.sonar); }
     mkx.fillStyle = e.tp.col; mkx.strokeStyle = 'rgba(0,0,0,.65)'; mkx.lineWidth = 2;
     mkx.beginPath(); mkx.moveTo(sx, sy + s); mkx.lineTo(sx - s * .8, sy - s * .2); mkx.lineTo(sx + s * .8, sy - s * .2); mkx.closePath(); mkx.stroke(); mkx.fill();
     mkx.font = '600 13px Barlow Condensed, sans-serif'; mkx.textAlign = 'center'; mkx.fillStyle = '#fff'; mkx.fillText(e.tp.tag + ' ' + Math.round(dist) + 'm', sx, sy - s - 3);
@@ -8428,6 +8533,14 @@ function updateGlints(dt) {
     const sc = (e.sc || 1), dx = P.x - e.x, dz = P.z - e.z, dl = Math.hypot(dx, dz) || 1;
     sp.position.set(e.x + dx / dl * 0.6, 1.45 * sc, e.z + dz / dl * 0.6); const sz = clamp(dist * 0.045, 0.5, 2.2) * (1 - ph / 0.35 * 0.4); sp.scale.set(sz, sz, 1); sp.visible = true;
   }
+  if (P.alive && G.mode === 'mp') for (const e of enemies) {   // a player looking down a sniper scope at you: a bright flash on the lens
+    if (!e.remote || !e.alive || !e.snN || netAlly(e.pid)) continue;
+    const dx = P.x - e.x, dz = P.z - e.z, dist = Math.hypot(dx, dz); if (dist < 6) continue;
+    if ((dx * -Math.sin(e.yaw) + dz * -Math.cos(e.yaw)) / dist < 0.95) continue;   // only when the barrel points at you
+    const ph = (performance.now() / 1000) % 1.2; if (ph > 0.4) continue;
+    if (!_gl[k]) _gl[k] = glintSprite(); const sp = _gl[k++];
+    sp.position.set(e.x + dx / dist * 0.6, (e.fy || 0) + 1.45 * (e.stH || 1), e.z + dz / dist * 0.6); const sz = clamp(dist * 0.05, 0.6, 2.4) * (1 - ph / 0.4 * 0.4); sp.scale.set(sz, sz, 1); sp.visible = true;
+  }
   for (let i = k; i < _gl.length; i++) _gl[i].visible = false;
 }
 function rareUpdate(dt) {
@@ -8457,7 +8570,8 @@ function hudExtras(d) {
   const xhOn = xhUnlocked() && loadout.xh && loadout.xh.use; if (ch.classList.contains('custom') !== !!xhOn) ch.classList.toggle('custom', !!xhOn);
   // frag warning
   const fw = $('fragwarn'); let best = null, bd = 9;
-  if (P.alive) for (const n of nades) { if (n.type !== 'frag' && n.type !== 'gl') continue; const dd = Math.hypot(n.x - P.x, n.z - P.z); if (dd < bd && Math.abs(n.y - 1.2) < 4) { bd = dd; best = n; } }
+  bd = 13; if (P.alive) for (const n of nades) { if (n.type !== 'frag' && n.type !== 'gl') continue; if (n.fuse <= 0) continue; const dd = Math.hypot(n.x - P.x, n.z - P.z); if (dd < bd && Math.abs(n.y - (1.2 + (P.fy || 0))) < 3.4) { bd = dd; best = n; } }
+  if (best && !fw._on) play2d('beep2', .5); fw._on = !!best; if (best) { const em = fw.querySelector('em'); const tx = 'FRAG ' + Math.round(bd) + 'm'; if (em.textContent !== tx) em.textContent = tx; }
   if (best) {
     const fx = eyeFwd.x, fz = eyeFwd.z, dx = best.x - P.x, dz = best.z - P.z, l = Math.hypot(dx, dz) || 1, fl = Math.hypot(fx, fz) || 1;
     const fwd = (dx * fx + dz * fz) / (l * fl), rgt = (dx * -fz + dz * fx) / (l * fl);
