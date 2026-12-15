@@ -5220,11 +5220,11 @@ const PERKS = {
   grip: { name: 'Vertical foregrip', desc: 'Spread blooms half as fast and moving hurts accuracy less.', bloom: 0.5, move: 0.8 },
   brake: { name: 'Muzzle brake', desc: '18% less recoil.', rec: 0.82 },
   extmag: { name: 'Extended magazines', desc: '+35% magazine size.', mag: 1.35 },
-  scav: { name: 'Scavenger', desc: 'Every kill refills 25% of your magazine.', scav: 0.25 },
+  scav: { name: 'Scavenger', desc: 'Every kill refills 10% of your magazine.', scav: 0.1 },
   ghost: { name: 'Ghost rounds', desc: 'Your gunfire carries 45% less.', quiet: true },
   vest: { name: 'Plated vest', desc: '+15% max health.', hp: 1.15 },
   wind: { name: 'Second wind', desc: 'Once per round, a lethal hit leaves you on 25 HP.', wind: true },
-  blood: { name: 'Bloodthirst', desc: 'Every kill heals 20 HP.', heal: 20 }
+  blood: { name: 'Bloodthirst', desc: 'Every kill heals 8 HP.', heal: 8 }
 };
 [['pk-boots', 'Sprint boots', 2, '#5fd36a'], ['pk-lucky', 'Lucky coin', 2, '#ffd23a'], ['pk-quick', 'Quick hands', 3, '#4aa3ff'], ['pk-grip', 'Vertical foregrip', 3, '#ff9a3a'], ['pk-brake', 'Muzzle brake', 3, '#b479ff'], ['pk-extmag', 'Extended magazines', 3, '#3ad6a0'], ['pk-scav', 'Scavenger', 3, '#e6c36a'], ['pk-ghost', 'Ghost rounds', 4, '#9aa7b4'], ['pk-vest', 'Plated vest', 4, '#6dd16d'], ['pk-wind', 'Second wind', 4, '#ff7ad9']].forEach(a => L('perk', a[0], a[1], a[2], null, [a[3]], a[3]));
 L('perk', 'pk-blood', 'Bloodthirst', 5, null, ['#ff3a3a'], 'linear-gradient(90deg,#ff3a3a,#7a0000)');
