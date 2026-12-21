@@ -1043,9 +1043,9 @@ function collidesY(x, z, r, y) {
   }
   return false;
 }
-function offRoof(x, z, r) { for (const sx of [-r, r]) for (const sz of [-r, r]) if (!roofCap(cellC(x + sx), cellC(z + sz), FL.cur)) return true; return false; }
+function offRoof(x, z, r) { for (const sx of [-r, r]) for (const sz of [-r, r]) { const cx = cellC(x + sx), cz = cellC(z + sz); if (!roofCap(cx, cz, FL.cur) && solidAt(cx, cz)) return true; } return false; }   // blocked only by a wall beyond the edge; open air means you drop
 function moveCircleY(p, dx, dz, r, fy) {
-  const y = fy + 0.12, roof = p === P && BPM.on && fy >= WALL_H - 0.05;   // on a roof you can only walk on the roof: no stepping over walls, no stepping off the edge into the building
+  const y = fy + 0.12, roof = p === P && BPM.on && fy >= WALL_H - 0.05;   // on a roof you can only walk on the roof: no stepping over walls, walls block you, but you can step off an edge and drop
   if (!collidesY(p.x + dx, p.z, r, y) && !(roof && offRoof(p.x + dx, p.z, r))) p.x += dx;
   if (!collidesY(p.x, p.z + dz, r, y) && !(roof && offRoof(p.x, p.z + dz, r))) p.z += dz;
 }
@@ -1219,7 +1219,16 @@ function bpSetup(m) {
   { const rs = BPM.roofs.map(r => new Set(r.map(c => idx(c.cx, c.cz))));
     const addR = (l, x, y) => { if (l < 0 || l >= m.L.length) return; const g = idx(ox + x, oz + y); if (rs[l].has(g)) return; rs[l].add(g); BPM.roofs[l].push({ cx: ox + x, cz: oz + y }); };
     m.L.forEach((Lv, l) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const e = Lv.e[y * W + x];
-      if (e === 2 && l >= 1) addR(l, x, y); else if (e === 6) addR(l + 1, x, y); else if (e === 7 && l === m.L.length - 1) addR(l, x, y); } }); }
+      if (e === 2 && l >= 1) addR(l, x, y); else if (e === 6) addR(l + 1, x, y); else if (e === 7 && l === m.L.length - 1) addR(l, x, y); } });
+    // small enclosed gaps in a roof (walled in, nothing above) are plugged too: no pits on the roofs
+    m.L.forEach((Lv, l) => { const up = m.L[l + 1], seen = new Uint8Array(W * H);
+      const open = (x, y) => { const i = y * W + x; return Lv.t[i] === 1 && !rs[l].has(idx(ox + x, oz + y)) && !(up && up.t[i] !== 0) && Lv.e[i] !== 6 && Lv.e[i] !== 7; };
+      for (let s0 = 0; s0 < W * H; s0++) { const sx0 = s0 % W, sy0 = (s0 / W) | 0; if (seen[s0] || !open(sx0, sy0)) continue;
+        const comp = [], st = [s0]; seen[s0] = 1; let leak = false;
+        while (st.length) { const c = st.pop(); comp.push(c); const x = c % W, y = (c / W) | 0;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) { leak = true; continue; } const j = Y * W + X;
+            if (Lv.t[j] === 0) { leak = true; continue; } if (!seen[j] && open(X, Y)) { seen[j] = 1; st.push(j); } } }
+        if (!leak && comp.length <= 12 && rs[l].size) comp.forEach(c => addR(l, c % W, (c / W) | 0)); } }); }
   // stairs: connected strips of 'stairs up' cells become ramps. The high end is the end whose outward neighbour upstairs is walkable (else +x / +z).
   RUNS = []; STAIR_LV.length = 0; for (let l = 0; l < m.L.length; l++) STAIR_LV.push(new Map());
   const walk = (l, x, y) => { if (x < 0 || y < 0 || x >= W || y >= H || l >= m.L.length) return false; const i = y * W + x, t = m.L[l].t[i], e = m.L[l].e[i]; return (t === 1 || t === 5) && e !== 6 && e !== 7 && e !== 2; };
@@ -8578,10 +8587,11 @@ function updatePlayer(dt) {
     // real stairs: the surface under you is a staircase; stick to it and let the camera ease between steps
     const si = FL.on ? stairInfo(P.x, P.z) : null, sg = si ? (si.role === 'b' ? si.h : si.h - WALL_H) : null, fy0 = P.fy;
     P.stair = !!si; P.lag = damp(P.lag || 0, 0, 12, dt);
-    P.vy -= 18 * dt; if (P.rapDown) P.vy = Math.max(P.vy, -3.4); P.fy += P.vy * dt;   // after cutting the line you slide down at a safe speed
+    { const absY = FL.cur * WALL_H + P.fy; P.peakA = (P.rap || P.climb || P.vlt || P.wc || P.stair || P.vy >= 0 && P.peakA === undefined) ? absY : Math.max(P.peakA === undefined ? absY : P.peakA, absY); P.vy -= 18 * dt; if (P.rapDown) P.vy = Math.max(P.vy, -3.4); P.fy += P.vy * dt; }   // after cutting the line you slide down at a safe speed
     const groundE = (si && si.role === 't') ? Math.min(ground, sg) : ground;   // a stairwell has no floor under you: you drop onto the steps
-    if (sg !== null && P.vy <= 0 && P.fy - sg < 0.42 && fy0 - sg < 0.62 && sg - fy0 < 0.5) { P.fy = sg; P.vy = 0; if (Math.abs(fy0 - sg) < 0.7) P.lag += fy0 - sg; }
-    else if (P.fy <= groundE) { if (P.vy < -5) { play2d('land', Math.min(1, -P.vy / 9) * .6); noiseEvent(P.x, P.z, clamp(-P.vy * 3.6, 14, 42), 'step'); }
+    if (sg !== null && P.vy <= 0 && P.fy - sg < 0.42 && fy0 - sg < 0.62 && sg - fy0 < 0.5) { P.peakA = undefined; P.fy = sg; P.vy = 0; if (Math.abs(fy0 - sg) < 0.7) P.lag += fy0 - sg; }
+    else if (P.fy <= groundE) { { const dr = (P.peakA === undefined ? 0 : P.peakA) - (FL.cur * WALL_H + groundE); if (dr >= 2 && !P.rapDown && P.alive && P.vy < -3) { const dm = Math.round(5 * (dr - 1)); hurtPlayer(dm); toast('Fall: -' + dm + ' HP'); } P.peakA = FL.cur * WALL_H + groundE; }
+      if (P.vy < -5) { play2d('land', Math.min(1, -P.vy / 9) * .6); noiseEvent(P.x, P.z, clamp(-P.vy * 3.6, 14, 42), 'step'); }
       if (P.vy < -5 && ground === 0) P.shake = Math.min(1, P.shake + 0.1); P.fy = groundE; P.vy = 0; P.rapDown = false; }
   }
   if (BPM.on && !P.noclip && !P.climb && !P.vlt && !P.rap && P.alive) {   // safety net: never inside a wall, on a wall top, in empty air or outside the grid (e.g. after dropping through a hole)
