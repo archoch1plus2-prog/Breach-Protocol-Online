@@ -1050,7 +1050,11 @@ function collidesY(x, z, r, y) {
   }
   return false;
 }
-function offRoof(x, z, r) { for (const sx of [-r, r]) for (const sz of [-r, r]) { const cx = cellC(x + sx), cz = cellC(z + sz); if (!roofCap(cx, cz, FL.cur) && solidAt(cx, cz)) return true; } return false; }   // blocked only by a wall beyond the edge; open air means you drop
+function offRoof(x, z, r) { for (const sx of [-r, r]) for (const sz of [-r, r]) { const cx = cellC(x + sx), cz = cellC(z + sz); if (!roofCap(cx, cz, FL.cur) && (solidAt(cx, cz) || upperAt(cx, cz))) return true; } return false; }
+function upperAt(cx, cz) {   // the next storey stands on this cell: its walls and rooms are not on the roof you are walking on
+  const up = BPM.on && BPM.L[FL.cur + 1]; if (!up || cx < BPM.ox || cz < BPM.oz || cx >= BPM.ox + BPM.w || cz >= BPM.oz + BPM.h) return false;
+  return up.t[(cz - BPM.oz) * BPM.w + (cx - BPM.ox)] !== 0;
+}   // blocked only by a wall beyond the edge; open air means you drop
 function moveCircleY(p, dx, dz, r, fy) {
   const y = fy + 0.12, roof = p === P && BPM.on && fy >= WALL_H - 0.05;   // on a roof you can only walk on the roof: no stepping over walls, walls block you, but you can step off an edge and drop
   if (!collidesY(p.x + dx, p.z, r, y) && !(roof && offRoof(p.x + dx, p.z, r))) p.x += dx;
@@ -2078,7 +2082,7 @@ const _OPX = {
   candi: { ready: 1, ability: 'candi', abN: 2, abName: 'STICKY', desc: 'H fires a sticky blast (2 shots, 10 m, about 2 m spread): holds the target in place for 1 s and clogs their gun for 2 s.', stat: '90 HP // 2 sticky shots' },
   bypass: { ready: 1, ability: 'shield', abN: 99, abName: 'SHIELD', shield: 200, charges: 2, desc: 'Walks 15% slower behind a 200 HP shield he must lower (H, takes 1 s) to shoot. Look down and press H to drop it. Carries 2 C4 and 2 grenades.', stat: '100 HP // 200 HP shield // 2 C4', nadeN: 2 },
   artemis: { ready: 1, ability: 'artemis', abN: 2, abName: 'PULSE', mineN: 2, dsmoke: 1, desc: 'H sends a 16 m pulse: attackers in line of sight cannot shoot and move 50% slower for 2 s. Look down and press H to lay a proximity flashbang (2). Her 2 smoke grenades burn for 15 HP/s, teammates included.', stat: '100 HP // 2 pulses // 2 flash mines // 2 burning smokes', nade: 'smoke', nadeN: 2 },
-  julo: { ready: 1, mineOnly: 1, mineMul: 1.4, desc: 'Proximity mines instead of C4: 40% more damage, and they also go off when an attacker shoots them. G lays one (3).', stat: '100 HP // 3 shootable mines' },
+  julo: { ready: 1, mineOnly: 1, mineMul: 1.4, nade: 'prox', nadeN: 2, desc: 'Proximity mines instead of C4: 40% more damage, and they also go off when an attacker shoots them. G lays one (3). His 2 grenades are proximity grenades: throw one behind a wall as a quick trap or into a group; it arms on landing and goes off when someone comes near, at half the power of a mine.', stat: '100 HP // 3 shootable mines // 2 prox grenades' },
   crochet: { ready: 1, ability: 'jav', abN: 1, abName: 'JAVELIN', impact: 1, nadeN: 2, desc: 'Impact grenades thrown further, 2 C4, and an explosive javelin on H that flies, latches onto a shield or wall for 2 s, then detonates on the detonate key.', stat: '95 HP // javelin // impact grenades' },
   welder: { ready: 1, ability: 'pad', abN: 2, abName: 'STEEL', climb: true, desc: 'Climbs walls and carries 2 extra barricades. H welds a steel pad on a soft wall, barricade or window you are aiming at (2 pads): walls become reinforced and need a breach charge, windows can no longer be shot out.', stat: '110 HP // 2 steel pads // +2 barricades // climbs' },
   drtwrm: { ready: 1, ability: 'drt', abN: 1, abName: 'EMP', zoneN: 1, desc: 'H fires a single-use EMP: attacker drones within 7 m die. Look down and press H to lay a dead zone: no explosives can be placed within 3 m for the rest of the round.', stat: '100 HP // EMP // dead zone' },
@@ -2093,7 +2097,8 @@ const GRENADES = [
   { id: 'flash', name: 'Flashbang', desc: 'Blinds defenders for several seconds.', stat: '3 grenades', n: 3 },
   { id: 'smoke', name: 'Smoke', desc: 'A thick cloud that blocks line of sight for 14 seconds. Cross the open or break contact.', stat: '3 grenades', n: 3 },
   { id: 'gas', name: 'Toxic gas', desc: 'Poison cloud.', stat: '3 grenades', n: 3, hidden: true },
-  { id: 'napalm', name: 'Napalm', desc: 'Burning pool.', stat: '3 grenades', n: 3, hidden: true }
+  { id: 'napalm', name: 'Napalm', desc: 'Burning pool.', stat: '3 grenades', n: 3, hidden: true },
+  { id: 'prox', name: 'Proximity grenade', desc: 'Lands, arms, and goes off when someone comes near. Half the punch of a laid mine.', stat: '2 grenades', n: 2, hidden: true }
 ];
 const DIFFS = [
   { id: 'rookie', name: 'Rookie', desc: 'Slow reactions, poor aim, deaf-ish and fragile. Every difficulty also toughens up as your level climbs.', react: 1.0, acc: 0.38, hp: 70, hear: 0.55, dmg: 7 },
@@ -3027,9 +3032,9 @@ function throwNade() {
   if (P.nades <= 0 || P.nadeCool > 0 || P.switchT > 0 || DA.mode) return;
   P.nades--; P.nadeCool = 0.8; updateEyeBasis();
   const type = P.op.nade || loadout.gad;
-  const m = new THREE.Mesh(nadeGeo, new THREE.MeshLambertMaterial({ color: type === 'frag' ? 0x3d4a3a : type === 'smoke' ? 0x8e949a : type === 'gas' ? 0x6fae2e : type === 'napalm' ? 0xd2552b : 0xb9bec4 })); scene.add(m);
+  const m = new THREE.Mesh(nadeGeo, new THREE.MeshLambertMaterial({ color: type === 'frag' ? 0x3d4a3a : type === 'smoke' ? 0x8e949a : type === 'gas' ? 0x6fae2e : type === 'napalm' ? 0xd2552b : type === 'prox' ? 0x1c7a6a : 0xb9bec4 })); scene.add(m);
   const sp = 13;
-  nades.push({ m, type, x: camera.position.x + eyeFwd.x * 0.5, y: camera.position.y - 0.1, z: camera.position.z + eyeFwd.z * 0.5, vx: eyeFwd.x * sp + P.vx * 0.5, vy: eyeFwd.y * sp + 2.2, vz: eyeFwd.z * sp + P.vz * 0.5, fuse: type === 'frag' ? 2.3 : type === 'smoke' ? 1.3 : type === 'gas' ? 1.5 : type === 'napalm' ? 1.6 : 1.9, rest: false });
+  nades.push({ m, type, x: camera.position.x + eyeFwd.x * 0.5, y: camera.position.y - 0.1, z: camera.position.z + eyeFwd.z * 0.5, vx: eyeFwd.x * sp + P.vx * 0.5, vy: eyeFwd.y * sp + 2.2, vz: eyeFwd.z * sp + P.vz * 0.5, fuse: type === 'prox' ? 999 : type === 'frag' ? 2.3 : type === 'smoke' ? 1.3 : type === 'gas' ? 1.5 : type === 'napalm' ? 1.6 : 1.9, rest: false });
   { const nn0 = nades[nades.length - 1]; nn0.owner = Net.id; if (P.op.dsmoke) nn0.dmgSmoke = true; }
   if (P.op.launcher) { const nn = nades[nades.length - 1]; nn.impact = true; nn.gm = P.op.gasMul || 1; nn.vx = eyeFwd.x * 30 + P.vx * 0.3; nn.vz = eyeFwd.z * 30 + P.vz * 0.3; nn.vy = eyeFwd.y * 30 + 0.8; nn.fuse = 5; nn.m.scale.set(1.4, 1.4, 2); play2d('gl', .8); }
   if (P.op.impact) { const nn = nades[nades.length - 1]; nn.impact = true; nn.vx *= 1.35; nn.vz *= 1.35; nn.vy *= 1.1; nn.fuse = 4; }
@@ -3054,7 +3059,21 @@ function updateNades(dt) {
       }
       if (n.y <= (n.fl || 0.08) + 0.001 && Math.hypot(n.vx, n.vz) < 0.4) n.rest = true;
     }
-    n.m.position.set(n.x, n.y, n.z); n.m.rotation.x += dt * 8;
+    n.m.position.set(n.x, n.y, n.z); if (!n.rest) n.m.rotation.x += dt * 8;
+    if (n.type === 'prox') {   // armed a moment after it lands; goes off when a foe comes near, or when it flies right into one
+      n.age = (n.age || 0) + dt; n.fuse = 999;
+      if (n.rest && n.armT === undefined) n.armT = 0.9;
+      if (n.armT !== undefined) n.armT -= dt;
+      const armed = n.armT !== undefined && n.armT <= 0, blink = armed ? (Math.sin(n.age * 9) > 0.2 ? 1 : 0.15) : 0.5;
+      n.m.material.emissive.setRGB(0.05, 0.9 * blink, 0.7 * blink);
+      let trig = false; const rr = armed ? 2.3 : 1.1;
+      if (armed || n.age > 0.22) {
+        if (n.enemy) trig = !!(P.alive && !n.ally && G.phase === 'action' && Math.hypot(P.x - n.x, P.z - n.z) < rr && Math.abs((P.fy || 0) + 1.0 - n.y) < 2.2);
+        else trig = o2foes().some(e => Math.hypot(e.x - n.x, e.z - n.z) < rr && Math.abs((e.fy || 0) + 1.0 - n.y) < 2.2);
+      }
+      if (trig || n.age > 150) { detonateNade(n); scene.remove(n.m); n.m.material.dispose(); nades.splice(i, 1); }
+      continue;
+    }
     if (n.fuse <= 0) { detonateNade(n); scene.remove(n.m); n.m.material.dispose(); nades.splice(i, 1); }
   }
 }
@@ -3070,6 +3089,15 @@ function detonateNade(n) {
     areaDamage(n.x, Math.max(0.5, n.y), n.z, big ? 9 : 6, (big ? 320 : 170) * (P.op.dmgMul || 1), 'gl');
     P.shake = Math.min(1, P.shake + 0.5 / (1 + Math.hypot(n.x - P.x, n.z - P.z) * 0.2));
     noiseEvent(n.x, n.z, 60, 'boom'); return;
+  }
+  if (n.type === 'prox') {   // Julo's proximity grenade: a thrown mine, half the punch of his laid ones
+    addBlast(n.x, n.y + 0.3, n.z, 3.6, 0x30ffd0); burst(n.x, n.y + .3, n.z, 0, 1, 0, 18, 0x7dffe6, 7, 0.08, 0.45);
+    playAt('boom', n.x, n.y, n.z, 1.2);
+    if (!n.enemy) breakableNear(n.x, n.z, 1.0).forEach(i => damageWall(i, grid[i] === T.REIN ? 12 : 260));
+    if (n.enemy) { const dd = Math.hypot(P.x - n.x, 1 - n.y, P.z - n.z); if (P.alive && !n.ally && dd < 4 && hasLOS(n.x, n.y + 0.4, n.z, P.x, 1.1, P.z)) hurtPlayer(122 * Math.pow(1 - dd / 4, 1.15), n.x, n.z); }
+    else areaDamage(n.x, Math.max(0.5, n.y + 0.4), n.z, 4, 122, 'mine');
+    P.shake = Math.min(1, P.shake + 0.45 / (1 + Math.hypot(n.x - P.x, n.z - P.z) * 0.2));
+    noiseEvent(n.x, n.z, 55, 'boom'); return;
   }
   if (n.type === 'frag') {
     addBlast(n.x, n.y + 0.3, n.z, 4.2, 0xffa850); burst(n.x, n.y + .3, n.z, 0, 1, 0, 24, 0xffb34a, 8, 0.09, 0.5);
@@ -3090,7 +3118,8 @@ function detonateNade(n) {
     }
     if (P.alive && hasLOS(n.x, n.y + 0.3, n.z, P.x, camera.position.y, P.z)) {
       const d = Math.hypot(P.x - n.x, P.z - n.z);
-      if (d < 5) { updateEyeBasis();   // blind zone: within 5 m, strongest in the cone in front of you const dv = Math.hypot(n.x - camera.position.x, n.z - camera.position.z) || 1; const dot = (eyeFwd.x * (n.x - camera.position.x) + eyeFwd.z * (n.z - camera.position.z)) / dv;
+      if (d < 5) { updateEyeBasis();   // blind zone: within 5 m, strongest in the cone in front of you
+        const dv = Math.hypot(n.x - camera.position.x, n.z - camera.position.z) || 1; const dot = (eyeFwd.x * (n.x - camera.position.x) + eyeFwd.z * (n.z - camera.position.z)) / dv;
         const k = (dot > 0.35 ? 1 : dot > 0 ? 0.6 : 0.3) * clamp(1.25 - d / 7, 0.45, 1); P.flashT = Math.max(P.flashT, 4.2 * 0.85 * k); P.flashMax = Math.max(P.flashMax, P.flashT); play2d('ring', .5 * k); }
     }
     noiseEvent(n.x, n.z, 38, 'pop');
@@ -3947,7 +3976,7 @@ function updateEnemy(e, dt) {
       e.aware = Math.min(1.2, e.aware + dt / Math.max(0.12, e.df.react * e.tp.react * hu.rt * surprise * (1 + dd / 45) * (e.wary > 0 ? 0.7 : 1) * (e.role === 'duel' && dd < 10 ? 0.45 : 1))); }
     e.lockT = (e.lockT || 0) + dt;
     e.lastSeen = { x: P.cx, z: P.cz }; e.lostT = 0;
-    if (e.aware >= 1 && e.state !== 'combat') { e.state = 'combat'; e.path = null; e.fireT = 0.15 + (e.hu ? rnd(0.1, 0.45) * e.hu.rt : 0); e.burstLeft = 0; e.strafeT = 0; alertAllies(e, P.cx, P.cz); }
+    if (e.aware >= 1 && e.state !== 'combat') { e.state = 'combat'; e.path = null; e.fireT = e.role === 'duel' ? [rnd(0.2, 0.4), rnd(0.1, 0.22), rnd(0.03, 0.1)][loadout.dif] : 0.15 + (e.hu ? rnd(0.1, 0.45) * e.hu.rt : 0); e.burstLeft = 0; e.strafeT = 0; alertAllies(e, P.cx, P.cz); }
     if (e.state === 'combat') { e.callT = (e.callT || 0) - dt; if (e.callT <= 0) { e.callT = 1.4; squadCall(e); } }
   } else {
     e.lostT += dt; e.aware = Math.max(0, e.aware - dt * 0.5); e.lockT = Math.max(0, (e.lockT || 0) - dt * 2);
@@ -5067,10 +5096,12 @@ function smokeBlocks(ax, az, bx, bz) {
    (mirrored to localStorage, because cookies do not persist from file:// pages).
    ============================================================ */
 const RF = {};                          // flags for the current round
-const LV_K = 160;
+const LV_K = 64;   // XP per level step (was 160): levels come about 2.5x faster
 const lvlOf = xp => 1 + Math.floor(Math.sqrt(xp / LV_K));
 const xpAt = l => (l - 1) * (l - 1) * LV_K;
 const UNLOCK_LV = { op: {}, mode: { duel: 3, defend: 5 }, wpn: { shorty: 4, mosin: 12, smg12: 6, stg44: 36, m1911: 2, sb1: 2, m870: 2, uzi: 3, tec9: 4, mac10: 5, usp: 6, tango: 6, spas: 6, m3k: 6, bizon: 7, ump: 7, saiga12: 7, rev: 8, p90: 8, mp5: 9, mp9: 9, l85: 10, fiveseven: 11, m16a4: 11, aa12: 12, aug: 12, ak74: 13, g18: 14, svd: 14, fnc: 15, vz58: 15, rpk: 16, fal: 17, deagle: 18, g36: 18, galil: 18, m60: 19, acr: 20, type95: 21, sr25: 21, m14: 22, m4a4: 23, ak47: 24, m249: 24, akm: 25, kriss: 26, sg553: 27, mg5: 27, hk416: 28, g3: 29, famas: 30, scarh: 30, negev: 31, an94: 32, mcx: 33 }, gad: { flash: 2, smoke: 3 }, dif: { elite: 3 }, up: { thermal: 3 } };
+/* operators: Hammer (attack) and Bomb (defence) are free; the rest arrive roughly one per level up to 25, simple ones first, alternating sides */
+Object.assign(UNLOCK_LV.op, { lure: 2, boulder: 3, dino: 4, doc: 5, bypass: 6, welder: 8, candi: 9, pyro: 10, k9: 11, crochet: 12, bumblebee: 13, radio: 14, echo: 15, julo: 16, decoy: 17, drtwrm: 18, viper: 19, artemis: 20, beacon: 22, shadow: 23, cybus: 24, hush: 25 });
 UNLOCK_LV.wpn.rhino = 15; UNLOCK_LV.wpn.ksg = 13; UNLOCK_LV.wpn.vintorez = 23; UNLOCK_LV.wpn.bren = 28; UNLOCK_LV.wpn.carbine = 19;
 const ACHS = [
   { id: 'first', name: 'First Blood', desc: 'Eliminate a target.', t: c => c.T.k >= 1 },
@@ -7240,8 +7271,9 @@ function duLook(e, dt, base) { e.quiet = true; e.moveSpd = 0; turnTo(e, base + M
 function duelFire(e, dt, sees, canFire, shortBursts) {
   const tp = e.tp;
   if (!(sees && e.aware >= 1)) { e.burstLeft = 0; return; }
-  if (e.burstLeft > 0) { e.shotT -= dt; if (e.shotT <= 0) { enemyShoot(e); e.burstLeft--; e.shotT = tp.shotInt; if (!e.burstLeft) e.fireT = rnd(tp.pause[0], tp.pause[1]); } }
-  else { e.fireT -= dt; if (e.fireT <= 0 && canFire) { e.burstLeft = shortBursts ? rndi(1, 2) : rndi(tp.burst[0], tp.burst[1]); e.shotT = 0; } }
+  const dd = Math.hypot(P.cx - e.x, P.cz - e.z), close = dd < 11, mid = dd < 24;   // a real player holds the trigger at close range and taps at distance
+  if (e.burstLeft > 0) { e.shotT -= dt; if (e.shotT <= 0) { enemyShoot(e); e.burstLeft--; e.shotT = tp.shotInt; if (!e.burstLeft) e.fireT = close ? rnd(0.1, 0.26) : mid ? rnd(0.18, 0.42) : rnd(tp.pause[0], tp.pause[1]); } }
+  else { e.fireT -= dt; if (e.fireT <= 0 && canFire) { e.burstLeft = shortBursts ? (close ? rndi(2, 3) : rndi(1, 2)) : close ? rndi(4, 8) : mid ? rndi(3, 5) : rndi(tp.burst[0], tp.burst[1]); e.shotT = 0; } }
 }
 function playerAimsAt(e) {
   const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz) || 1;
@@ -7274,6 +7306,9 @@ function duStrafe(e, dt, mode) {
   if (mode === 'trade') {           // counter-strafe: slide, stop dead, shoot, slide back
     if (cs.moving) { mvx = rx * cs.dir * tp.strafeSpd; mvz = rz * cs.dir * tp.strafeSpd; canFire = e.burstLeft > 0; }
     if (dp > 13) shortB = true;
+  } else if ((mode === 'push' || mode === 'close') && dp < 9) {   // close enough: slide, stop dead and shoot like a duellist, do not walk down the barrel
+    if (cs.moving) { mvx = rx * cs.dir * tp.strafeSpd + fx * 0.6; mvz = rz * cs.dir * tp.strafeSpd + fz * 0.6; canFire = e.burstLeft > 0; }
+    else { mvx = fx * 0.9; mvz = fz * 0.9; }
   } else if (mode === 'push' || mode === 'close') {
     const k = mode === 'close' ? 0.8 : 1;
     mvx = fx * tp.advSpd * k + rx * Math.sin(e.t * 5) * 1.2; mvz = fz * tp.advSpd * k + rz * Math.sin(e.t * 5) * 1.2;
@@ -7320,8 +7355,8 @@ function aInvestigate(e, b, dt) {
 }
 function aHoldAngle(e, b, dt) {   // it heard a loud, fast player: stop, go quiet and aim at where they will come from
   if (b.act !== 'hold') { b.act = 'hold'; b.holdT = rnd(3, 5.5); b.face = Math.atan2(-(b.heard.x - e.x), -(b.heard.z - e.z)); }
-  b.holdT -= dt; e.quiet = true; e.moveSpd = 0; turnTo(e, b.face + Math.sin(e.t * 1.3) * 0.12, 6, dt); b.tactic = 'ambush';
-  if (b.holdT <= 0) { b.heard = null; b.act = ''; return BT_OK; } return BT_RUN;
+  b.holdT -= dt; e.quiet = true; e.moveSpd = 0; turnTo(e, b.face + Math.sin(e.t * 1.3) * 0.12, 6, dt); b.tactic = 'ambush'; e.aware = Math.max(e.aware, 1.03);   // pre-aimed on the sound: it fires the moment you cross the line
+  if (b.holdT <= 0) { b.heard = null; b.act = ''; b.cd.hold = 8; return BT_OK; } return BT_RUN;
 }
 function aSpotRun(name, mode, tactic, hold) {
   return (e, b, dt) => {
@@ -7338,12 +7373,63 @@ function aHunch(e, b, dt) {   // you have been still for ages: assume a camper a
   b.tactic = 'hunt'; if (duGo(e, b.goal.x, b.goal.z, (b.panic ? 4.4 : 3.0) * e.tp.speed, dt, !b.panic)) { b.act = ''; return BT_OK; } return BT_RUN;
 }
 
+
+/* ---------- smarter duel fighting: take real cover, hold it, then jiggle-peek for chip damage instead of running through the open ---------- */
+function duCoverPoint(e, b) {   // nearest spot within 3.3 m that hides it from you at both eye and chest height
+  if (b.cp !== undefined && b.t - (b.cpT || 0) < 0.25) return b.cp; b.cpT = b.t;
+  let best = null, bd = 1e9; const px = P.cx, pz = P.cz, d0 = Math.hypot(e.x - px, e.z - pz);
+  for (const r of [1.0, 1.7, 2.5, 3.3]) for (let a = 0; a < 12; a++) {
+    const ang = a * Math.PI / 6, x = e.x + Math.cos(ang) * r, z = e.z + Math.sin(ang) * r;
+    if (collides(x, z, 0.42) || !lineClear(e.x, e.z, x, z)) continue;
+    if (hasLOS(x, 1.5, z, px, 1.5, pz) || hasLOS(x, 0.9, z, px, 0.9, pz)) continue;
+    const toward = Math.max(0, d0 - Math.hypot(x - px, z - pz)), cost = r + toward * 0.9;
+    if (cost < bd) { bd = cost; best = { x, z, r, cost }; }
+  }
+  return b.cp = best;
+}
+function duStepTo(e, x, z, spd, dt) { const dx = x - e.x, dz = z - e.z, d = Math.hypot(dx, dz) || 1, s = Math.min(spd * dt, d); moveEnemy(e, dx / d * s, dz / d * s); e.moveSpd = spd; return d; }
+function aCoverFight(e, b, dt) {
+  if (b.act !== 'cvf' || !b.cv) {
+    const cp = duCoverPoint(e, b); if (!cp) { b.act = ''; return duStrafe(e, dt, 'trade'); }
+    b.act = 'cvf'; b.cv = { ph: 'move', cp, t: 0, n: 0, max: rndi(2, 4), hp0: e.hp, hold: 0, pk: null };
+  }
+  const c = b.cv, cp = c.cp; b.tactic = 'cover'; c.t += dt; e.quiet = false;
+  const end = () => { b.act = ''; b.cv = null; b.cd.cvf = rnd(2.5, 5); b.cp = undefined; return BT_OK; };
+  if ((c.ph === 'hold' || c.ph === 'back') && b.sees && c.t > 0.12 && (b.dp < 11 || e.hp < c.hp0 - 1)) { b.act = ''; b.cv = null; b.cd.cvf = 1.4; b.cp = undefined; return BT_OK; }   // you found it: the cover is blown, so stand and fight instead of sitting still
+  if (c.ph === 'move') {
+    turnTo(e, b.toP, 11, dt); const d = duStepTo(e, cp.x, cp.z, 5.0 * e.tp.speed, dt); duelFire(e, dt, b.sees, true, true);
+    if (d < 0.3) { c.ph = 'hold'; c.t = 0; c.hold = rnd(0.7, 1.7); } else if (c.t > 1.8) return end();
+  } else if (c.ph === 'hold') {
+    e.moveSpd = 0; e.quiet = true; turnTo(e, b.toP, 8, dt); e.burstLeft = 0; e.aware = Math.max(e.aware, 1.05);   // it knows where you are: no re-spotting delay when it swings out
+    if (!c.fl && c.n >= 1 && e.nades > 0 && c.t > 0.4 && Math.random() < 0.02 * 33 * dt * 30) { c.fl = true; e.nades--; throwEnemyNade(e, P.cx, P.cz); b.flashFollow = 2.4; b.flashSpot = { x: P.cx, z: P.cz }; c.hold = c.t + 1.25; b.tactic = 'flash'; }   // it has peeked once and you are holding the angle: flash you, then swing
+    if (c.t > c.hold) {   // pick a side to peek from: the nearest nearby spot that gives it a line on you
+      const px = P.cx, pz = P.cz, ax = Math.atan2(pz - e.z, px - e.x), sd = Math.random() < 0.5 ? 1 : -1; let pk = null;
+      for (const off of [0.8, 1.2, 1.7, 2.3]) for (const s of [sd, -sd]) {
+        const x = cp.x + Math.cos(ax + Math.PI / 2) * off * s, z = cp.z + Math.sin(ax + Math.PI / 2) * off * s;
+        if (collides(x, z, 0.42) || !lineClear(cp.x, cp.z, x, z) || !hasLOS(x, 1.5, z, px, 1.5, pz)) continue; pk = { x, z }; break;
+      }
+      if (!pk) return end(); c.pk = pk; c.ph = 'peek'; c.t = 0; c.pkT = c.fl ? rnd(0.9, 1.3) : rnd(0.3, 0.55); c.hp1 = e.hp; e.fireT = 0; e.burstLeft = 0; e.aware = Math.max(e.aware, 1.1);
+    }
+  } else if (c.ph === 'peek') {
+    turnTo(e, b.toP, 12, dt); e.aware = Math.max(e.aware, 1.05); const lv = hasLOS(e.x, 1.5, e.z, P.cx, 1.5, P.cz);
+    if (lv) { e.moveSpd = 0; if (e.burstLeft <= 0 && e.fireT > 0.1) e.fireT = 0.1; } else duStepTo(e, c.pk.x, c.pk.z, 4.8 * e.tp.speed, dt);   // out of the corner: stop dead and shoot (moving wrecks the aim), do not keep walking
+    duelFire(e, dt, b.sees || lv, true, false);
+    if (c.t > c.pkT || (!c.fl && e.hp < c.hp1 - 20)) { c.ph = 'back'; c.t = 0; }
+  } else {
+    turnTo(e, b.toP, 8, dt); const d = duStepTo(e, cp.x, cp.z, 5.0 * e.tp.speed, dt);
+    if (d < 0.3 || c.t > 1.2) { c.n++; if (c.n >= c.max) return end(); c.ph = 'hold'; c.t = 0; c.hold = rnd(0.5, 1.5); }
+  }
+  return BT_RUN;
+}
+const duHasCover = (b, e) => { const cp = duCoverPoint(e, b); return !!cp && (cp.r <= 2.5 || b.dp > 14); };
+
 const DUEL_TREE = bt.sel(
-  bt.seq(bt.cond(b => b.haz && !b.desperate), bt.act(aEvade)),                              // grenade, gas or fire at its feet: get out (only walks through when desperate)
+  bt.seq(bt.cond(b => b.haz && !b.desperate), bt.act(aEvade)),
+  bt.seq(bt.cond(b => b.act === 'cvf' && !!b.cv), bt.act(aCoverFight)),                      // already working a piece of cover: keep going (move, hold, jiggle-peek)                              // grenade, gas or fire at its feet: get out (only walks through when desperate)
   // 1) it can see you
   bt.seq(bt.cond(b => b.sees), bt.sel(
-    bt.seq(bt.cond(b => b.hpF < 0.4 && b.aimed), bt.act(aCover)),
-    bt.seq(bt.cond(b => b.aimed && !b.desperate && !b.panic && b.dp > 5), bt.act(aCover)),     // you are lined up on it: break your line of sight instead of walking into it                       // hurt and you are looking at it: dash to cover
+    bt.seq(bt.cond((b, e) => b.hpF < 0.4 && b.aimed && !(b.cd.cvf > 0) && duHasCover(b, e)), bt.act(aCoverFight)),
+    bt.seq(bt.cond((b, e) => b.aimed && !b.desperate && !b.panic && b.dp > 5 && !(b.cd.cvf > 0) && duHasCover(b, e)), bt.act(aCoverFight)),   // lined up and cover is a step away: take it; no cover close: stand and trade     // you are lined up on it: break your line of sight instead of walking into it                       // hurt and you are looking at it: dash to cover
     bt.seq(bt.cond(b => b.pBusy && b.dp < 18), bt.act(aPush)),                          // you are reloading or swapping: punish it
     bt.seq(bt.cond(b => b.pHpF < 0.35 && b.dp < 15), bt.act(aPush)),                    // you are low: finish it
     bt.seq(bt.cond(b => !!b.plan && b.dp > 4), bt.sel(                                    // roll the dice: flash, frag, flank, spray or fall back and wait
@@ -7352,7 +7438,7 @@ const DUEL_TREE = bt.sel(
       bt.seq(bt.cond(b => b.plan === 'flank' && b.late), bt.act(aFlank)),
       bt.seq(bt.cond(b => b.plan === 'spray'), bt.act(aPush)),
       bt.seq(bt.cond(b => b.plan === 'wait'), bt.act(aCover)))),
-    bt.seq(bt.cond(b => b.style === 'rusher' && b.conf > 0.3 && b.dp < 8), bt.act(aKite)),   // known rusher: give ground, never fight at close range
+    bt.seq(bt.cond(b => b.style === 'rusher' && b.conf > 0.3 && b.dp < 8 && b.dp > 4.5), bt.act(aKite)),   // known rusher: give ground, never fight at close range
     bt.seq(bt.cond(b => (b.style === 'camper' || b.still > 5) && b.dp > 7), bt.sel(
       bt.cd('nade', 9, bt.seq(bt.cond(b => b.hasNade && b.dp < 20), bt.act(aFlash))),   // flash the camper, then go in
       bt.act(aFlank))),                                                                   // or go around them
@@ -7373,7 +7459,7 @@ const DUEL_TREE = bt.sel(
     bt.act(aSpotRun('prepHold', 'ambush', 'ambush', [6, 10])))),
   // 4) it heard you
   bt.seq(bt.cond(b => b.heardAge < 6 && b.heard), bt.sel(
-    bt.seq(bt.cond(b => b.style === 'rusher' && b.conf > 0.3 && b.heard.loud), bt.act(aHoldAngle)),   // a rusher is coming: hold the angle
+    bt.seq(bt.cond((b, e) => b.heard.loud && b.heard.kind === 'step' && Math.hypot(b.heard.x - e.x, b.heard.z - e.z) < 22 && (b.act === 'hold' || !(b.cd.hold > 0))), bt.act(aHoldAngle)),   // loud footsteps coming: stop, go quiet, pre-aim the sound and shoot first
     bt.act(aInvestigate))),
   // 5) camping assumption
   bt.seq(bt.cond(b => b.act === 'hunch' || (b.still > 6 && !(b.cd.hunch > 0)) || (b.late && !(b.cd.hunch > 0))), bt.act(aHunch)),
@@ -8031,7 +8117,7 @@ function onMsg(m) {
     }
     case 'nade': {
       if (BPM.on && m.l !== undefined && m.l !== FL.cur) break;
-      const mesh = new THREE.Mesh(nadeGeo, new THREE.MeshLambertMaterial({ color: m.ty === 'frag' ? 0x3d4a3a : m.ty === 'smoke' ? 0x8e949a : m.ty === 'gas' ? 0x6fae2e : m.ty === 'napalm' ? 0xd2552b : 0xb9bec4 })); scene.add(mesh);
+      const mesh = new THREE.Mesh(nadeGeo, new THREE.MeshLambertMaterial({ color: m.ty === 'frag' ? 0x3d4a3a : m.ty === 'smoke' ? 0x8e949a : m.ty === 'gas' ? 0x6fae2e : m.ty === 'napalm' ? 0xd2552b : m.ty === 'prox' ? 0x1c7a6a : 0xb9bec4 })); scene.add(mesh);
       mpThrowAnim(m.f); nades.push({ m: mesh, type: m.ty, enemy: true, net: true, ally: netAlly(m.f), x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, fuse: m.fu, rest: false, impact: !!m.im, gm: m.gm || 1, dmgSmoke: !!m.ds, owner: m.f }); break;
     }
     case 'hit': netDmg(m); break;
@@ -8967,8 +9053,8 @@ function hudExtras(d) {
   const xhOn = xhUnlocked() && loadout.xh && loadout.xh.use; if (ch.classList.contains('custom') !== !!xhOn) ch.classList.toggle('custom', !!xhOn);
   // frag warning
   const fw = $('fragwarn'); let best = null, bd = 9;
-  bd = 13; if (P.alive) for (const n of nades) { if (n.type !== 'frag' && n.type !== 'gl') continue; if (n.fuse <= 0) continue; const dd = Math.hypot(n.x - P.x, n.z - P.z); if (dd < bd && Math.abs(n.y - (1.2 + (P.fy || 0))) < 3.4) { bd = dd; best = n; } }
-  if (best && !fw._on) play2d('beep2', .5); fw._on = !!best; if (best) { const em = fw.querySelector('em'); const tx = 'FRAG ' + Math.round(bd) + 'm'; if (em.textContent !== tx) em.textContent = tx; }
+  bd = 13; if (P.alive) for (const n of nades) { if (n.type !== 'frag' && n.type !== 'gl' && n.type !== 'prox') continue; if (n.fuse <= 0) continue; const dd = Math.hypot(n.x - P.x, n.z - P.z); if (dd < bd && Math.abs(n.y - (1.2 + (P.fy || 0))) < 3.4) { bd = dd; best = n; } }
+  if (best && !fw._on) play2d('beep2', .5); fw._on = !!best; if (best) { const em = fw.querySelector('em'); const tx = (best.type === 'prox' ? 'PROXIMITY GRENADE ' : 'FRAG ') + Math.round(bd) + 'm'; if (em.textContent !== tx) em.textContent = tx; }
   if (best) {
     const fx = eyeFwd.x, fz = eyeFwd.z, dx = best.x - P.x, dz = best.z - P.z, l = Math.hypot(dx, dz) || 1, fl = Math.hypot(fx, fz) || 1;
     const fwd = (dx * fx + dz * fz) / (l * fl), rgt = (dx * -fz + dz * fx) / (l * fl);
@@ -9033,7 +9119,7 @@ function updateHUD() {
     setTxt($('wname'), d.name); setHTML($('ammo'), a.mag + '<small>/ ' + a.res + '</small>'); $('ammo').classList.toggle('empty', a.mag === 0);
     setTxt($('firemode'), P.reloading ? 'RELOADING' : d.modes[P.modeIdx[d.id]]);
   }
-  const gt = P.op.nade || loadout.gad, nadeName = gt === 'frag' ? 'FRAG' : gt === 'smoke' ? 'SMOKE' : gt === 'gas' ? 'GAS' : gt === 'napalm' ? 'NAPALM' : 'FLASH';
+  const gt = P.op.nade || loadout.gad, nadeName = gt === 'frag' ? 'FRAG' : gt === 'smoke' ? 'SMOKE' : gt === 'gas' ? 'GAS' : gt === 'napalm' ? 'NAPALM' : gt === 'prox' ? 'PROX' : 'FLASH';
   setHTML($('gadgets'), '<span><em>' + kn('c4') + '</em>C4 ' + P.charges + (P.placed.length ? ' <em>' + kn('det') + '</em>DET ' + P.placed.length : '') + '</span><span><em>' + kn('nade') + '</em>' + nadeName + ' ' + P.nades + '</span>' + (G.mode === 'duel' && P.op.dgad ? '<span><em>' + kn('dgad') + '</em>' + DGAD[P.op.dgad].name + ' ' + (P.dg || 0) + '</span>' : '') + (P.kits ? '<span><em>' + kn('kit') + '</em>KIT ' + P.kits + '</span>' : '') + (P.op.ability ? '<span><em>H</em>' + P.op.abName + (P.op.abN >= 99 ? '' : ' ' + P.ab) + '</span>' : '') + (OBJV.carrying ? '<span style="color:var(--accent)">INTEL</span>' : ''));
   const hm = $('hitmark'); if (P.hitT > 0.1) { hm.className = 'show' + (P.hitSh ? ' shield' : (P.hitHead ? ' head' : '')); } else hm.className = '';
   $('crosshair').style.opacity = (P.ads > 0.6 || drone.alive) ? 0 : 1;
@@ -9404,7 +9490,7 @@ function boot() {
   $('res-skip').addEventListener('click', () => { initAudio(); G.lockOK = !TC.on; startRound(true); requestLock(); });
   $('res-load').addEventListener('click', () => { mpLeave(); clearZombieMode(); G.mode = 'breach'; G.state = 'menu'; G.phase = 'none'; enemies.forEach(e => enemyGroup.remove(e.model)); enemies.length = 0; showScreen('brief'); buildMap(); buildWorld(); mapDirty = true; });
   flkLoad(); $('menu').classList.add('on'); showScreen('brief');
-  const BUILD = { ver: '1.0.0', stage: 'mp-alpha', n: 8 };   // n8: host lock/autostart fixes, attachments, crosshair, fuzzy scopes, XP
+  const BUILD = { ver: '1.0.0', stage: 'alpha', n: 60 };   // n = the published artifact version number
 const BUILD_LABEL = BUILD.ver + '-' + BUILD.stage + '.' + BUILD.n;
 (function () { const t = document.createElement('div'); t.id = 'buildtag'; t.textContent = 'v' + BUILD_LABEL; document.body.appendChild(t); const v = $('verline'); if (v) v.textContent = 'v' + BUILD_LABEL + '  //  ' + BUILD.stage.toUpperCase() + ' STAGE'; })();
 window.updRetPrev = updRetPrev;
